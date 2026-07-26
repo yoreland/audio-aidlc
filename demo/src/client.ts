@@ -65,6 +65,8 @@ export interface SingleTurnOptions extends SessionOptions {
   audioBuffer: Buffer;
   /** Duration of silence to send after audio (ms). Default: 2000 */
   silenceDurationMs?: number;
+  /** Override model ID. Defaults to MODEL_ID from consts. */
+  modelId?: string;
 }
 
 export class NovaSonicBidirectionalStreamClient {
@@ -342,7 +344,7 @@ export class NovaSonicBidirectionalStreamClient {
 
     // Execute the bidirectional stream
     const input: InvokeModelWithBidirectionalStreamCommandInput = {
-      modelId: MODEL_ID,
+      modelId: options.modelId ?? MODEL_ID,
       body: eventGenerator(),
     };
 

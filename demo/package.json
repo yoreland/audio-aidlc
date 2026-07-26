@@ -6,6 +6,7 @@
   "scripts": {
     "build": "tsc",
     "step1": "tsx src/step1-single-turn.ts",
+    "step1-cn": "tsx src/step1-chinese-test.ts",
     "step2": "tsx src/step2-multi-turn.ts",
     "step3": "tsx src/step3-multi-role.ts",
     "generate-audio": "tsx src/generate-test-audio.ts"
