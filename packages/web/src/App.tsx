@@ -1,14 +1,51 @@
 import { useWebSocket } from "./hooks/useWebSocket.js";
+import { useAudioRecorder } from "./hooks/useAudioRecorder.js";
 import { PushToTalkButton } from "./components/PushToTalkButton.js";
 import { MeetingDisplay } from "./components/MeetingDisplay.js";
 import { TranscriptPanel } from "./components/TranscriptPanel.js";
 import { ConnectionStatus } from "./components/ConnectionStatus.js";
-import { useState } from "react";
+import { useState, useCallback } from "react";
 
 export default function App() {
-  const { connectionState, workflowState, transcript, sendTextInput, startSession, endSession } =
-    useWebSocket();
+  const {
+    connectionState,
+    workflowState,
+    transcript,
+    pendingApproval,
+    sendTextInput,
+    sendAudioData,
+    sendApprovalResponse,
+    startSession,
+    endSession,
+  } = useWebSocket();
   const [textInput, setTextInput] = useState("");
+  const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
+
+  const handleAudioChunk = useCallback(
+    (base64Chunk: string) => {
+      if (activeSpeaker) {
+        sendAudioData(activeSpeaker, base64Chunk);
+      }
+    },
+    [activeSpeaker, sendAudioData]
+  );
+
+  const { startRecording, stopRecording } = useAudioRecorder({
+    onAudioChunk: handleAudioChunk,
+  });
+
+  const handleRecordingStart = useCallback(
+    (speaker: string) => {
+      setActiveSpeaker(speaker);
+      startRecording();
+    },
+    [startRecording]
+  );
+
+  const handleRecordingStop = useCallback(() => {
+    stopRecording();
+    setActiveSpeaker(null);
+  }, [stopRecording]);
 
   const handleSendText = (speaker: string) => {
     if (textInput.trim()) {
@@ -24,6 +61,33 @@ export default function App() {
         <h1 className="text-xl font-bold">Audio AI-DLC</h1>
         <ConnectionStatus state={connectionState} />
       </header>
+
+      {/* Approval Dialog */}
+      {pendingApproval && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60">
+          <div className="bg-gray-800 border border-gray-600 rounded-xl p-6 max-w-md w-full mx-4 shadow-2xl">
+            <h2 className="text-lg font-bold mb-2">Approval Required</h2>
+            <p className="text-sm text-gray-300 mb-1">
+              Stage: <span className="font-medium text-white">{pendingApproval.stage}</span>
+            </p>
+            <p className="text-sm text-gray-400 mb-4">{pendingApproval.summary}</p>
+            <div className="flex gap-3">
+              <button
+                onClick={() => sendApprovalResponse(pendingApproval.stage, true)}
+                className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 rounded-lg text-sm font-medium transition-colors"
+              >
+                Approve
+              </button>
+              <button
+                onClick={() => sendApprovalResponse(pendingApproval.stage, false)}
+                className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 rounded-lg text-sm font-medium transition-colors"
+              >
+                Reject
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Main Content - Two Panel Layout */}
       <main className="flex-1 flex overflow-hidden">
@@ -49,8 +113,20 @@ export default function App() {
 
           {/* Push-to-Talk Buttons */}
           <div className="space-y-3">
-            <PushToTalkButton speaker="person-a" label="Person A" disabled={connectionState !== "connected"} />
-            <PushToTalkButton speaker="person-b" label="Person B" disabled={connectionState !== "connected"} />
+            <PushToTalkButton
+              speaker="person-a"
+              label="Person A"
+              disabled={connectionState !== "connected"}
+              onRecordingStart={() => handleRecordingStart("person-a")}
+              onRecordingStop={handleRecordingStop}
+            />
+            <PushToTalkButton
+              speaker="person-b"
+              label="Person B"
+              disabled={connectionState !== "connected"}
+              onRecordingStart={() => handleRecordingStart("person-b")}
+              onRecordingStop={handleRecordingStop}
+            />
           </div>
 
           {/* Text Input Fallback */}

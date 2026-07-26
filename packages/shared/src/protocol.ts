@@ -30,12 +30,19 @@ export interface SessionEndMessage {
   type: "session-end";
 }
 
+export interface ApprovalResponseMessage {
+  type: "approval-response";
+  stage: string;
+  approved: boolean;
+}
+
 export type ClientMessage =
   | AudioDataMessage
   | TextInputMessage
   | ToolResultMessage
   | SessionStartMessage
-  | SessionEndMessage;
+  | SessionEndMessage
+  | ApprovalResponseMessage;
 
 // --- Server to Client Messages ---
 
@@ -84,6 +91,12 @@ export interface TurnEndMessage {
   type: "turn-end";
 }
 
+export interface ApprovalRequestMessage {
+  type: "approval-request";
+  stage: string;
+  summary: string;
+}
+
 export type ServerMessage =
   | TextOutputMessage
   | AudioOutputMessage
@@ -92,7 +105,8 @@ export type ServerMessage =
   | WorkflowStateUpdateMessage
   | ErrorMessage
   | SessionReadyMessage
-  | TurnEndMessage;
+  | TurnEndMessage
+  | ApprovalRequestMessage;
 
 // --- Workflow State Snapshot (sent with workflow-state-update) ---
 

@@ -286,6 +286,20 @@ export class NovaSonicSession extends EventEmitter {
     });
 
     this.eventQueue.close();
+
+    // Timeout guard: forcefully clean up if stream is stuck after 5 seconds
+    const cleanupTimeout = setTimeout(() => {
+      this.stopSilenceLoop();
+      if (!this.eventQueue.isClosed) {
+        this.eventQueue.close();
+      }
+      this.emit("closed");
+    }, 5000);
+
+    // Clear the timeout if the stream ends naturally (via the 'closed' event)
+    this.once("closed", () => {
+      clearTimeout(cleanupTimeout);
+    });
   }
 
   private startSilenceLoop(): void {

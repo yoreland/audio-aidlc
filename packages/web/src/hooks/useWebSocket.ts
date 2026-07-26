@@ -15,12 +15,31 @@ export interface TranscriptEntry {
   timestamp: number;
 }
 
+export interface PendingApproval {
+  stage: string;
+  summary: string;
+}
+
 export function useWebSocket() {
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [workflowState, setWorkflowState] = useState<WorkflowStateSnapshot | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
+  const [pendingApproval, setPendingApproval] = useState<PendingApproval | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reconnectAttemptsRef = useRef(0);
+
+  const MAX_RECONNECT_ATTEMPTS = 10;
+  const BASE_RECONNECT_DELAY_MS = 1000;
+  const MAX_RECONNECT_DELAY_MS = 30000;
+
+  const getReconnectDelay = useCallback(() => {
+    const delay = Math.min(
+      BASE_RECONNECT_DELAY_MS * Math.pow(2, reconnectAttemptsRef.current),
+      MAX_RECONNECT_DELAY_MS
+    );
+    return delay;
+  }, []);
 
   const connect = useCallback(() => {
     if (wsRef.current?.readyState === WebSocket.OPEN) return;
@@ -33,13 +52,25 @@ export function useWebSocket() {
 
     ws.onopen = () => {
       setConnectionState("connected");
+      reconnectAttemptsRef.current = 0; // Reset on successful connection
     };
 
     ws.onclose = () => {
       setConnectionState("disconnected");
       wsRef.current = null;
-      // Auto reconnect after 3 seconds
-      reconnectTimeoutRef.current = setTimeout(connect, 3000);
+
+      // Clear any existing reconnect timer to prevent races
+      if (reconnectTimeoutRef.current) {
+        clearTimeout(reconnectTimeoutRef.current);
+        reconnectTimeoutRef.current = null;
+      }
+
+      // Exponential backoff with max retries
+      if (reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
+        const delay = getReconnectDelay();
+        reconnectAttemptsRef.current += 1;
+        reconnectTimeoutRef.current = setTimeout(connect, delay);
+      }
     };
 
     ws.onerror = () => {
@@ -89,17 +120,25 @@ export function useWebSocket() {
         ]);
         break;
 
-      case "tool-result-output":
+      case "tool-result-output": {
+        let resultMessage = "done";
+        try {
+          const parsed = JSON.parse(msg.result);
+          resultMessage = parsed.message || "done";
+        } catch {
+          resultMessage = msg.result || "done";
+        }
         setTranscript((prev) => [
           ...prev,
           {
             id: `${Date.now()}-${Math.random()}`,
             role: "system",
-            content: `[Tool Result] ${msg.toolName}: ${JSON.parse(msg.result).message || "done"}`,
+            content: `[Tool Result] ${msg.toolName}: ${resultMessage}`,
             timestamp: Date.now(),
           },
         ]);
         break;
+      }
 
       case "error":
         setTranscript((prev) => [
@@ -123,6 +162,10 @@ export function useWebSocket() {
             timestamp: Date.now(),
           },
         ]);
+        break;
+
+      case "approval-request":
+        setPendingApproval({ stage: msg.stage, summary: msg.summary });
         break;
 
       default:
@@ -168,6 +211,14 @@ export function useWebSocket() {
     sendMessage({ type: "session-end" });
   }, [sendMessage]);
 
+  const sendApprovalResponse = useCallback(
+    (stage: string, approved: boolean) => {
+      sendMessage({ type: "approval-response", stage, approved });
+      setPendingApproval(null);
+    },
+    [sendMessage]
+  );
+
   useEffect(() => {
     connect();
     return () => {
@@ -182,8 +233,10 @@ export function useWebSocket() {
     connectionState,
     workflowState,
     transcript,
+    pendingApproval,
     sendTextInput,
     sendAudioData,
+    sendApprovalResponse,
     sendMessage,
     startSession,
     endSession,

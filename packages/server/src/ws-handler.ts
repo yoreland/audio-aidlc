@@ -8,6 +8,7 @@ import type { WebSocket } from "ws";
 import type {
   ClientMessage,
   ServerMessage,
+  WorkflowState,
   WorkflowStateSnapshot,
   GeneratedDocument,
   Question,
@@ -19,6 +20,31 @@ function send(ws: WebSocket, msg: ServerMessage): void {
   if (ws.readyState === ws.OPEN) {
     ws.send(JSON.stringify(msg));
   }
+}
+
+/**
+ * Execute the request_approval tool with the given approval result.
+ */
+function executeApproval(
+  stage: string,
+  summary: string,
+  approved: boolean,
+  state: WorkflowState
+): string {
+  state.approvals.push({
+    stage,
+    approved,
+    timestamp: new Date().toISOString(),
+  });
+  return JSON.stringify({
+    success: true,
+    approved,
+    message: approved
+      ? `"${stage}" 阶段已获得审批`
+      : `"${stage}" 阶段审批被拒绝`,
+    approver: "user",
+    summary,
+  });
 }
 
 function buildStateSnapshot(state: ReturnType<typeof createWorkflowState>): WorkflowStateSnapshot {
@@ -75,6 +101,13 @@ export function handleConnection(ws: WebSocket): void {
   let session: NovaSonicSession | null = null;
   const workflowState = createWorkflowState();
 
+  // Approval mechanism: when request_approval is called, we pause and wait for client response
+  let pendingApproval: {
+    stage: string;
+    toolUseId: string;
+    resolve: (approved: boolean) => void;
+  } | null = null;
+
   function handleMessage(data: Buffer | string): void {
     let msg: ClientMessage;
     try {
@@ -113,6 +146,51 @@ export function handleConnection(ws: WebSocket): void {
             toolUseId: data.toolUseId,
             input: data.content,
           });
+
+          // For request_approval, pause and wait for client approval
+          if (data.toolName === "request_approval") {
+            let args: Record<string, unknown>;
+            try {
+              args = JSON.parse(data.content);
+            } catch {
+              args = {};
+            }
+            const stage = (args.stage as string) || "unknown";
+            const summary = (args.summary as string) || "";
+
+            // Send approval request to client
+            send(ws, { type: "approval-request", stage, summary });
+
+            // Store pending approval - will be resolved when client responds
+            pendingApproval = {
+              stage,
+              toolUseId: data.toolUseId,
+              resolve: (approved: boolean) => {
+                // Execute the tool with the approval result
+                const result = executeApproval(stage, summary, approved, workflowState);
+
+                // Send tool result back to Nova Sonic
+                session?.sendToolResult(data.toolUseId, result);
+
+                // Notify frontend of tool result
+                send(ws, {
+                  type: "tool-result-output",
+                  toolName: data.toolName,
+                  toolUseId: data.toolUseId,
+                  result,
+                });
+
+                // Send updated workflow state
+                send(ws, {
+                  type: "workflow-state-update",
+                  state: buildStateSnapshot(workflowState),
+                });
+
+                pendingApproval = null;
+              },
+            };
+            return;
+          }
 
           // Execute the tool
           const result = executeTool(data.toolName, data.content, workflowState);
@@ -187,6 +265,13 @@ export function handleConnection(ws: WebSocket): void {
         }
         break;
       }
+
+      case "approval-response": {
+        if (pendingApproval && pendingApproval.stage === msg.stage) {
+          pendingApproval.resolve(msg.approved);
+        }
+        break;
+      }
     }
   }
 
@@ -195,6 +280,10 @@ export function handleConnection(ws: WebSocket): void {
     console.log("[WS] Client disconnected");
     if (session) {
       session.endSession();
+    }
+    // Clean up pending approval if client disconnects
+    if (pendingApproval) {
+      pendingApproval = null;
     }
   });
   ws.on("error", (err) => {
