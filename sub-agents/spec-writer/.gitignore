@@ -3,3 +3,6 @@ __pycache__/
 tasks/
 .pytest_cache/
 .venv/
+deploy/ids.env
+tests/acceptance/node_modules/
+tests/acceptance/artifacts/

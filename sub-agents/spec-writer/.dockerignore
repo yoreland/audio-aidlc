@@ -1,0 +1,11 @@
+tasks/
+tests/
+__pycache__/
+*.pyc
+.pytest_cache/
+requirements-dev.txt
+README.md
+start.sh
+agentcore.yaml
+Dockerfile
+.dockerignore
