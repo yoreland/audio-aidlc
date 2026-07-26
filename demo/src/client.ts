@@ -113,11 +113,16 @@ export class NovaSonicBidirectionalStreamClient {
     const silenceDurationMs = options.silenceDurationMs ?? 2000;
     const audioBuffer = options.audioBuffer;
 
-    // Promise that resolves when the model finishes responding
+    // Promise that resolves when the model finishes responding.
+    // Includes a 60-second timeout to avoid hanging forever if no
+    // END_TURN / complete / error signal is received.
     let resolveResponse: () => void;
     const responsePromise = new Promise<void>((resolve) => {
       resolveResponse = resolve;
     });
+
+    const RESPONSE_TIMEOUT_MS = 60_000;
+    let responseTimeoutId: ReturnType<typeof setTimeout> | undefined;
 
     // Wrap callbacks to detect end of response
     const wrappedCallbacks: StreamCallbacks = {
@@ -126,15 +131,18 @@ export class NovaSonicBidirectionalStreamClient {
         callbacks.onContentEnd?.(content);
         if (content.stopReason === "END_TURN") {
           // Give a short delay for remaining audio chunks
+          clearTimeout(responseTimeoutId);
           setTimeout(() => resolveResponse(), 1000);
         }
       },
       onComplete: () => {
         callbacks.onComplete?.();
+        clearTimeout(responseTimeoutId);
         resolveResponse();
       },
       onError: (error) => {
         callbacks.onError?.(error);
+        clearTimeout(responseTimeoutId);
         resolveResponse();
       },
     };
@@ -267,6 +275,15 @@ export class NovaSonicBidirectionalStreamClient {
       }
 
       console.log("  Audio + silence sent. Waiting for model response...");
+
+      // Start the deadlock-prevention timeout
+      responseTimeoutId = setTimeout(() => {
+        console.warn(
+          "  WARNING: No END_TURN received within 60s after sending audio. " +
+            "Resolving response promise to avoid deadlock."
+        );
+        resolveResponse();
+      }, RESPONSE_TIMEOUT_MS);
 
       // 7. Wait for the model to finish responding
       await responsePromise;
