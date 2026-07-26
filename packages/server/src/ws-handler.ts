@@ -238,6 +238,19 @@ export function handleConnection(ws: WebSocket): void {
         });
 
         session.on("error", (error: unknown) => {
+          console.error("[WS] Nova Sonic session error:", error);
+          if (error instanceof Error) {
+            console.error("[WS] Error name:", error.name);
+            console.error("[WS] Error message:", error.message);
+            console.error("[WS] Stack trace:", error.stack);
+            if ("cause" in error) {
+              console.error("[WS] Cause:", error.cause);
+            }
+            const anyErr = error as unknown as Record<string, unknown>;
+            if (anyErr["$metadata"]) {
+              console.error("[WS] AWS metadata:", JSON.stringify(anyErr["$metadata"], null, 2));
+            }
+          }
           const message = error instanceof Error ? error.message : "Unknown error";
           send(ws, { type: "error", message });
         });

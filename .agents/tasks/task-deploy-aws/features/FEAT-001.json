@@ -1,0 +1,31 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Deploy the full AWS stack: CDK bootstrap + deploy, build and push Docker image to ECR, force ECS deployment, wait for service stabilization, and test the CloudFront endpoint.",
+  "status": "in_progress",
+  "sub_feature": "fix-nova-sonic-streaming-error",
+  "steps": [
+    "Step 1: Run CDK bootstrap for account 077090643075 in us-east-1: cd infra && npx cdk bootstrap aws://077090643075/us-east-1",
+    "Step 2: Run CDK deploy with --require-approval never to create/update all resources (VPC, ECR, ECS, ALB, CloudFront): cd infra && npx cdk deploy --require-approval never",
+    "Step 3: Capture stack outputs - specifically EcrRepositoryUri, CloudFrontDomainName, and AlbDnsName",
+    "Step 4: Build Docker image from project root: docker build -t audio-aidlc:latest /projects/sandbox/audio-aidlc",
+    "Step 5: Login to ECR: aws ecr get-login-password --region us-east-1 | docker login --username AWS --password-stdin <ECR_URI_PREFIX>",
+    "Step 6: Tag and push Docker image to ECR: docker tag audio-aidlc:latest <ECR_URI>:latest && docker push <ECR_URI>:latest",
+    "Step 7: Force new ECS deployment: aws ecs update-service --cluster audio-aidlc-cluster --service <service-name> --force-new-deployment --region us-east-1",
+    "Step 8: Wait for ECS service to stabilize: aws ecs wait services-stable --cluster audio-aidlc-cluster --services <service-name> --region us-east-1",
+    "Step 9: Test CloudFront domain - curl https://<cloudfront-domain>/health and verify HTTP 200",
+    "Step 10: Report the final CloudFront domain URL"
+  ],
+  "acceptance_criteria": [
+    "CDK deploy completes successfully with all resources created",
+    "Docker image is built and pushed to ECR",
+    "ECS service reaches stable state with running task",
+    "GET /health on CloudFront domain returns HTTP 200"
+  ],
+  "verification": [
+    "curl -s -o /dev/null -w '%{http_code}' https://<cloudfront-domain>/health returns 200",
+    "aws ecs describe-services --cluster audio-aidlc-cluster --services <service-name> shows runningCount >= 1"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

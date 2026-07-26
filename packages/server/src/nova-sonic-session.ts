@@ -64,6 +64,9 @@ export class NovaSonicSession extends EventEmitter {
 
   async startSession(): Promise<void> {
     this.active = true;
+    console.log("[NovaSonicSession] Starting session...");
+    console.log(`[NovaSonicSession] Model: ${MODEL_ID}, Region: ${AWS_REGION}, Voice: ${VOICE_ID}`);
+    console.log(`[NovaSonicSession] Silence interval: ${AUDIO_CHUNK_DELAY_MS}ms`);
 
     // Enqueue session setup events
     this.eventQueue.enqueue({
@@ -158,6 +161,15 @@ export class NovaSonicSession extends EventEmitter {
 
     // Start the bidirectional stream
     this.runStream().catch((err) => {
+      console.error("[NovaSonicSession] runStream failed:", err);
+      if (err instanceof Error) {
+        console.error("[NovaSonicSession] Error name:", err.name);
+        console.error("[NovaSonicSession] Error message:", err.message);
+        console.error("[NovaSonicSession] Stack trace:", err.stack);
+        if ("cause" in err) {
+          console.error("[NovaSonicSession] Cause:", err.cause);
+        }
+      }
       this.emit("error", err);
     });
   }
@@ -303,7 +315,7 @@ export class NovaSonicSession extends EventEmitter {
   }
 
   private startSilenceLoop(): void {
-    // Send silence every 30ms to keep the stream alive
+    // Send silence periodically to keep the stream alive
     const silenceChunk = Buffer.alloc(1024, 0).toString("base64");
     this.silenceInterval = setInterval(() => {
       if (!this.active) {
@@ -332,13 +344,17 @@ export class NovaSonicSession extends EventEmitter {
   private async runStream(): Promise<void> {
     const input: InvokeModelWithBidirectionalStreamCommandInput = {
       modelId: MODEL_ID,
-      body: this.eventQueue,
+      body: this.eventQueue[Symbol.asyncIterator](),
     };
 
     const command = new InvokeModelWithBidirectionalStreamCommand(input);
 
+    console.log(`[NovaSonicSession] Starting bidirectional stream with model: ${MODEL_ID}`);
+
     try {
       const response = await this.client.send(command);
+
+      console.log("[NovaSonicSession] Stream connected successfully");
 
       if (response.body) {
         await this.processResponse(
@@ -346,6 +362,23 @@ export class NovaSonicSession extends EventEmitter {
         );
       }
     } catch (err) {
+      console.error("[NovaSonicSession] Stream error:", err);
+      if (err instanceof Error) {
+        console.error("[NovaSonicSession] Error name:", err.name);
+        console.error("[NovaSonicSession] Error message:", err.message);
+        console.error("[NovaSonicSession] Stack trace:", err.stack);
+        if ("cause" in err) {
+          console.error("[NovaSonicSession] Cause:", JSON.stringify(err.cause, null, 2));
+        }
+        // Log any additional properties (AWS SDK errors often have metadata)
+        const anyErr = err as unknown as Record<string, unknown>;
+        if (anyErr["$metadata"]) {
+          console.error("[NovaSonicSession] AWS metadata:", JSON.stringify(anyErr["$metadata"], null, 2));
+        }
+        if (anyErr["Code"]) {
+          console.error("[NovaSonicSession] AWS error code:", anyErr["Code"]);
+        }
+      }
       if (this.active) {
         this.emit("error", err);
       }
@@ -359,11 +392,44 @@ export class NovaSonicSession extends EventEmitter {
   private async processResponse(
     body: AsyncIterable<InvokeModelWithBidirectionalStreamOutput>
   ): Promise<void> {
+    console.log("[NovaSonicSession] Processing response stream...");
     let currentToolUseId = "";
     let currentToolName = "";
     let toolInputBuffer = "";
 
     for await (const event of body) {
+      // Handle error events from the stream
+      if ("internalServerException" in event) {
+        console.error("[NovaSonicSession] InternalServerException in stream:", event.internalServerException);
+        this.emit("error", new Error(`InternalServerException: ${JSON.stringify(event.internalServerException)}`));
+        continue;
+      }
+      if ("modelStreamErrorException" in event) {
+        console.error("[NovaSonicSession] ModelStreamErrorException:", event.modelStreamErrorException);
+        this.emit("error", new Error(`ModelStreamError: ${JSON.stringify(event.modelStreamErrorException)}`));
+        continue;
+      }
+      if ("validationException" in event) {
+        console.error("[NovaSonicSession] ValidationException:", event.validationException);
+        this.emit("error", new Error(`ValidationException: ${JSON.stringify(event.validationException)}`));
+        continue;
+      }
+      if ("throttlingException" in event) {
+        console.error("[NovaSonicSession] ThrottlingException:", event.throttlingException);
+        this.emit("error", new Error(`ThrottlingException: ${JSON.stringify(event.throttlingException)}`));
+        continue;
+      }
+      if ("modelTimeoutException" in event) {
+        console.error("[NovaSonicSession] ModelTimeoutException:", event.modelTimeoutException);
+        this.emit("error", new Error(`ModelTimeoutException: ${JSON.stringify(event.modelTimeoutException)}`));
+        continue;
+      }
+      if ("serviceUnavailableException" in event) {
+        console.error("[NovaSonicSession] ServiceUnavailableException:", event.serviceUnavailableException);
+        this.emit("error", new Error(`ServiceUnavailableException: ${JSON.stringify(event.serviceUnavailableException)}`));
+        continue;
+      }
+
       if ("chunk" in event && event.chunk?.bytes) {
         const text = new TextDecoder().decode(event.chunk.bytes);
         try {

@@ -11,7 +11,7 @@ export const AUDIO_OUTPUT_BITS = 16;
 export const AUDIO_OUTPUT_CHANNELS = 1;
 
 export const AUDIO_CHUNK_SIZE = 1024;
-export const AUDIO_CHUNK_DELAY_MS = 30;
+export const AUDIO_CHUNK_DELAY_MS = 50;
 
 export const MODEL_ID = "amazon.nova-2-sonic-v1:0";
 export const AWS_REGION = "us-east-1";

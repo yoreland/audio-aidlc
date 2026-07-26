@@ -14,22 +14,9 @@ export class AudioAidlcStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
 
-    // ─── VPC ───────────────────────────────────────────────────────────────────
-    const vpc = new ec2.Vpc(this, 'Vpc', {
-      maxAzs: 2,
-      natGateways: 1,
-      subnetConfiguration: [
-        {
-          cidrMask: 24,
-          name: 'Public',
-          subnetType: ec2.SubnetType.PUBLIC,
-        },
-        {
-          cidrMask: 24,
-          name: 'Private',
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-        },
-      ],
+    // ─── VPC (use existing default VPC to avoid VPC limit) ─────────────────────
+    const vpc = ec2.Vpc.fromLookup(this, 'Vpc', {
+      isDefault: true,
     });
 
     // ─── ECR Repository ────────────────────────────────────────────────────────
@@ -63,7 +50,11 @@ export class AudioAidlcStack extends cdk.Stack {
     taskRole.addToPolicy(
       new iam.PolicyStatement({
         effect: iam.Effect.ALLOW,
-        actions: ['bedrock:InvokeModelWithBidirectionalStream'],
+        actions: [
+          'bedrock:InvokeModel',
+          'bedrock:InvokeModelWithBidirectionalStream',
+          'bedrock:InvokeModelWithResponseStream',
+        ],
         resources: [
           `arn:aws:bedrock:${cdk.Stack.of(this).region}::foundation-model/amazon.nova-2-sonic-v1:0`,
         ],
@@ -225,8 +216,8 @@ export class AudioAidlcStack extends cdk.Stack {
       cluster,
       taskDefinition,
       desiredCount: 1,
-      assignPublicIp: false,
-      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      assignPublicIp: true, // Required: default VPC has only public subnets
+      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
       securityGroups: [serviceSecurityGroup],
     });
 
@@ -237,38 +228,15 @@ export class AudioAidlcStack extends cdk.Stack {
     const albOrigin = new origins.HttpOrigin(alb.loadBalancerDnsName, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
       httpPort: 80,
-      readTimeout: cdk.Duration.seconds(180),
+      readTimeout: cdk.Duration.seconds(60),
     });
 
     // Cache policy: no caching (dynamic application)
     const noCachePolicy = cloudfront.CachePolicy.CACHING_DISABLED;
 
     // Origin request policy: forward all viewer headers except Host
-    // (AllViewerExceptHostHeader is needed so ALB can route correctly)
     const allViewerOriginRequestPolicy =
       cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER;
-
-    // Custom origin request policy for WebSocket path
-    // Forwards all viewer headers plus the WebSocket upgrade headers
-    const wsOriginRequestPolicy = new cloudfront.OriginRequestPolicy(
-      this,
-      'WebSocketOriginRequestPolicy',
-      {
-        originRequestPolicyName: 'AudioAidlc-WebSocket-ORP',
-        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList(
-          'Upgrade',
-          'Connection',
-          'Sec-WebSocket-Key',
-          'Sec-WebSocket-Version',
-          'Sec-WebSocket-Protocol',
-          'Sec-WebSocket-Extensions',
-          'Host',
-        ),
-        queryStringBehavior:
-          cloudfront.OriginRequestQueryStringBehavior.all(),
-        cookieBehavior: cloudfront.OriginRequestCookieBehavior.all(),
-      },
-    );
 
     const distribution = new cloudfront.Distribution(this, 'Distribution', {
       comment: 'Audio AIDLC - CloudFront Distribution',
@@ -287,7 +255,7 @@ export class AudioAidlcStack extends cdk.Stack {
             cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
           cachePolicy: noCachePolicy,
-          originRequestPolicy: wsOriginRequestPolicy,
+          originRequestPolicy: allViewerOriginRequestPolicy,
         },
       },
     });
