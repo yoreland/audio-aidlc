@@ -2,7 +2,7 @@
   "id": "FEAT-002",
   "type": "feat",
   "description": "Create AWS CDK infrastructure stack that deploys the application using ECS Fargate with ALB (internal, CloudFront-only access) and CloudFront distribution as the public-facing endpoint. The ALB security group must only allow inbound traffic from CloudFront IP ranges using the AWS managed prefix list.",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "Create infra/ directory at the project root for CDK code",
     "Initialize CDK app in infra/ with TypeScript: create infra/package.json with aws-cdk-lib, constructs, aws-cdk as dependencies, infra/tsconfig.json extending the base tsconfig, infra/cdk.json pointing to bin/app.ts",
@@ -27,5 +27,5 @@
     "Verify the template references com.amazonaws.global.cloudfront.origin-facing prefix list"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "CDK synth produces valid CloudFormation. Used tsx instead of ts-node for ESM compatibility. Used AwsCustomResource for deploy-time prefix list lookup (avoids synth-time AWS API calls). Set open:false on ALB listener to prevent CDK from auto-adding 0.0.0.0/0 inbound rule. The infra/ directory is standalone (not part of npm workspaces). cdk.out/ and cdk.context.json are gitignored."
 }
