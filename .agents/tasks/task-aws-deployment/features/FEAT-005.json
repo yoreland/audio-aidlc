@@ -1,0 +1,28 @@
+{
+  "id": "FEAT-005",
+  "type": "fix",
+  "description": "Fix processResponse event parsing to handle Nova 2 Sonic's actual toolUse event format (separate toolUse event with content/contentId instead of toolName/toolUseId in contentStart), infer tool name from content JSON, and handle completionEnd with END_TURN stopReason",
+  "status": "in_progress",
+  "steps": [
+    "Add handler for parsed.event.toolUse in processResponse that extracts content, contentId, infers toolName from content JSON fields, and emits toolUse event",
+    "Add tool name inference function that matches content JSON fields to known tool schemas",
+    "Handle parsed.event.completionEnd with stopReason=END_TURN to emit turnEnd",
+    "Keep existing contentEnd END_TURN handler as fallback",
+    "Rebuild Docker image, push to ECR, redeploy ECS",
+    "Test with ws-test2.mjs to verify tool use works end-to-end"
+  ],
+  "acceptance_criteria": [
+    "processResponse handles parsed.event.toolUse events correctly",
+    "Tool name is inferred from content JSON based on field matching",
+    "contentId from toolUse event is used as toolUseId",
+    "completionEnd with stopReason=END_TURN emits turnEnd",
+    "Docker build succeeds",
+    "ECS service deploys successfully"
+  ],
+  "verification": [
+    "docker build -t audio-aidlc:latest . succeeds",
+    "ECS service reaches steady state after deployment"
+  ],
+  "blocked_reason": null,
+  "findings": null
+}

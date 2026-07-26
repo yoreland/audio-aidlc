@@ -244,6 +244,8 @@ export class NovaSonicSession extends EventEmitter {
   sendToolResult(toolUseId: string, result: string): void {
     if (!this.active) return;
 
+    console.log(`[NovaSonicSession] sendToolResult: toolUseId=${toolUseId}, resultLength=${result.length}`);
+
     const contentName = uuidv4();
 
     this.eventQueue.enqueue({
@@ -265,7 +267,7 @@ export class NovaSonicSession extends EventEmitter {
 
     this.eventQueue.enqueue({
       event: {
-        textInput: {
+        toolResult: {
           promptName: this.promptName,
           contentName,
           content: result,
@@ -412,6 +414,76 @@ export class NovaSonicSession extends EventEmitter {
     }
   }
 
+  /**
+   * Infer the tool name from the content JSON by matching against known tool schemas.
+   * Nova 2 Sonic's toolUse event does not include toolName, so we must deduce it
+   * from the fields present in the content object.
+   */
+  private inferToolName(content: string): string {
+    let args: Record<string, unknown>;
+    try {
+      args = JSON.parse(content);
+    } catch {
+      console.warn("[NovaSonicSession] inferToolName: failed to parse content JSON");
+      return "unknown";
+    }
+
+    const keys = Object.keys(args);
+
+    // generate_requirements: has intent_analysis + functional + non_functional
+    if ("intent_analysis" in args && "functional" in args && "non_functional" in args) {
+      return "generate_requirements";
+    }
+
+    // generate_user_stories: has personas + stories
+    if ("personas" in args && "stories" in args) {
+      return "generate_user_stories";
+    }
+
+    // generate_application_design: has components + services + dependencies
+    if ("components" in args && "services" in args && "dependencies" in args) {
+      return "generate_application_design";
+    }
+
+    // advance_stage: has from + to + reason
+    if ("from" in args && "to" in args && "reason" in args) {
+      return "advance_stage";
+    }
+
+    // request_approval: has stage + summary
+    if ("stage" in args && "summary" in args && !("questions" in args) && !("answers" in args) && !("status" in args)) {
+      return "request_approval";
+    }
+
+    // ask_questions: has stage + questions
+    if ("stage" in args && "questions" in args) {
+      return "ask_questions";
+    }
+
+    // record_answers: has stage + answers
+    if ("stage" in args && "answers" in args) {
+      return "record_answers";
+    }
+
+    // update_state: has stage + status
+    if ("stage" in args && "status" in args) {
+      return "update_state";
+    }
+
+    // analyze_answers: has stage field only (and no other distinguishing fields)
+    if ("stage" in args && keys.length === 1) {
+      return "analyze_answers";
+    }
+
+    // workspace_detection: has project_type field
+    if ("project_type" in args) {
+      return "workspace_detection";
+    }
+
+    console.warn(`[NovaSonicSession] inferToolName: could not match fields [${keys.join(", ")}] to any known tool`);
+    return "unknown";
+  }
+
   private async processResponse(
     body: AsyncIterable<InvokeModelWithBidirectionalStreamOutput>
   ): Promise<void> {
@@ -467,17 +539,37 @@ export class NovaSonicSession extends EventEmitter {
 
           if (parsed.event?.contentStart) {
             const cs = parsed.event.contentStart;
-            console.log(`[NovaSonicSession]   contentStart: type=${cs.type}, role=${cs.role}, toolName=${cs.toolName || "N/A"}`);
+            console.log(`[NovaSonicSession]   contentStart: type=${cs.type}, role=${cs.role}, toolName=${cs.toolName || "N/A"}, toolUseId=${cs.toolUseId || "N/A"}`);
             if (cs.type === "TOOL") {
+              // Nova 2 Sonic does NOT put toolName/toolUseId in contentStart.
+              // We capture whatever is here as a fallback, but the real data
+              // comes from the separate toolUse event.
               currentToolUseId = cs.toolUseId || "";
               currentToolName = cs.toolName || "";
               toolInputBuffer = "";
             }
+          } else if (parsed.event?.toolUse) {
+            // Nova 2 Sonic sends tool calls as separate toolUse events.
+            // Official AWS samples show the event contains toolUseId and toolName,
+            // but CloudWatch logs may show contentId instead. Handle both formats.
+            const tu = parsed.event.toolUse;
+            const toolContent = tu.content || "";
+            // Primary: use toolUseId/toolName from event (official SDK format)
+            // Fallback: use contentId and infer tool name from content JSON
+            const toolUseId = tu.toolUseId || tu.contentId || currentToolUseId || uuidv4();
+            const toolName = tu.toolName || this.inferToolName(toolContent);
+
+            console.log(`[NovaSonicSession]   toolUse: toolUseId=${tu.toolUseId || "N/A"}, contentId=${tu.contentId || "N/A"}, toolName=${tu.toolName || "N/A"}, inferred=${toolName}, contentLength=${toolContent.length}, content="${toolContent.substring(0, 150)}"`);
+
+            // Store data for this tool call - emit will happen on contentEnd TOOL
+            currentToolUseId = toolUseId;
+            currentToolName = toolName;
+            toolInputBuffer = toolContent;
           } else if (parsed.event?.textOutput) {
             const to = parsed.event.textOutput;
             console.log(`[NovaSonicSession]   textOutput: role=${to.role}, contentLength=${(to.content || "").length}, content="${(to.content || "").substring(0, 100)}"`);
             if (currentToolUseId && currentToolName) {
-              // This is tool input content
+              // This might be tool input content in the old format (fallback)
               toolInputBuffer += to.content || "";
             } else {
               this.emit("textOutput", {
@@ -493,7 +585,10 @@ export class NovaSonicSession extends EventEmitter {
           } else if (parsed.event?.contentEnd) {
             const ce = parsed.event.contentEnd;
             console.log(`[NovaSonicSession]   contentEnd: type=${ce.type}, stopReason=${ce.stopReason || "N/A"}`);
+
             if (ce.type === "TOOL" && currentToolUseId && currentToolName) {
+              // Emit the tool use event immediately - matching official AWS sample behavior
+              console.log(`[NovaSonicSession]   Emitting toolUse: name=${currentToolName}, id=${currentToolUseId}, contentLen=${toolInputBuffer.length}`);
               this.emit("toolUse", {
                 toolName: currentToolName,
                 toolUseId: currentToolUseId,
@@ -503,9 +598,24 @@ export class NovaSonicSession extends EventEmitter {
               currentToolName = "";
               toolInputBuffer = "";
             }
+
             if (ce.stopReason === "END_TURN") {
               this.emit("turnEnd");
             }
+          } else if (parsed.event?.completionEnd) {
+            // completionEnd signals the model finished its completion
+            const compEnd = parsed.event.completionEnd;
+            console.log(`[NovaSonicSession]   completionEnd: stopReason=${compEnd.stopReason || "N/A"}, completionId=${compEnd.completionId || "N/A"}`);
+
+            if (compEnd.stopReason === "END_TURN") {
+              this.emit("turnEnd");
+            }
+          } else if (parsed.event?.completionStart) {
+            const compStart = parsed.event.completionStart;
+            console.log(`[NovaSonicSession]   completionStart: completionId=${compStart.completionId || "N/A"}, promptName=${compStart.promptName || "N/A"}`);
+          } else if (parsed.event?.usageEvent || parsed.event?.usage) {
+            // Usage metrics event - log but don't process
+            console.log(`[NovaSonicSession]   usageEvent (metrics, no action needed)`);
           } else {
             // Unknown event type within chunk
             console.log(`[NovaSonicSession]   Unknown event in chunk: ${text.substring(0, 200)}`);
