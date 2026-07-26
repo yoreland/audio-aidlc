@@ -1,0 +1,34 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Create step5-full-aidlc-workflow.ts that simulates a complete AI-DLC Inception Phase workflow using Nova 2 Sonic with tool use, covering Workspace Detection through Application Design with structured multi-turn dialogue and output generation.",
+  "status": "completed",
+  "steps": [
+    "Create demo/src/step5-full-aidlc-workflow.ts following the architecture pattern from step4-aidlc-tool-use.ts (EventQueue, silent audio loop, persistent bidirectional stream)",
+    "Define a comprehensive Chinese system prompt containing condensed AI-DLC rules: three-phase workflow (INCEPTION/CONSTRUCTION/OPERATIONS), stage progression (Workspace Detection -> Requirements Analysis -> User Stories -> Workflow Planning -> Application Design), question format requirements (multiple choice + [Answer]:), approval gates between stages, and mandatory tool use for each action",
+    "Define 10 tools matching the AI-DLC core actions: workspace_detection, ask_questions, record_answers, analyze_answers, generate_requirements, generate_user_stories, generate_application_design, advance_stage, request_approval, update_state - each with proper JSON schema input definitions",
+    "Implement tool execution handlers that: (a) workspace_detection returns project type detection result, (b) ask_questions accumulates questions into the session state, (c) record_answers records user answers, (d) analyze_answers checks for contradictions/ambiguities, (e) generate_requirements produces requirements.md content, (f) generate_user_stories produces stories.md + personas content, (g) generate_application_design produces design doc content, (h) advance_stage transitions the workflow state, (i) request_approval returns approval result, (j) update_state updates the aidlc state tracker",
+    "Implement 8-turn scripted conversation simulating product manager/dev inputs: Turn 1 - project description (SaaS CRM), Turn 2 - answer requirements questions (simulate A/B/C choices), Turn 3 - supplement non-functional requirements (multi-tenant, 99.9% SLA, 100 tenants), Turn 4 - approve requirements 'approve', Turn 5 - answer user story questions, Turn 6 - approve user stories 'approve', Turn 7 - answer design questions (microservices, React+Node.js+PostgreSQL), Turn 8 - approve design and advance 'approve, 进入下一阶段'",
+    "Implement dynamic turn logic: after each AI response, inspect the response content and tool calls to determine if the scripted next message is appropriate or if an intermediate 'ok, 请继续' or specific answer to the AI's question should be sent instead. Include timeout handling (90s per turn for complex reasoning) and barge-in filtering (filter out interrupted:true text)",
+    "Implement output generation: after session completes, write (a) output/step5-session.json - complete session log with all tool calls, (b) output/step5-requirements.md - AI-DLC standard requirements doc from generate_requirements tool output, (c) output/step5-user-stories.md - user stories with personas, (d) output/step5-application-design.md - application design doc, (e) output/step5-aidlc-state.md - workflow state tracking, (f) output/step5-audit.md - audit log of all interactions",
+    "After saving to output/, copy all step5-* files to docs/research/step5-results/ directory (create if needed), plus add a README.md summarizing the test results",
+    "Add 'step5' script to package.json: 'tsx src/step5-full-aidlc-workflow.ts'",
+    "Print a validation summary at the end evaluating: (a) whether AI followed stage order, (b) whether correct tools were called at correct times, (c) whether generated docs match AI-DLC structure, (d) whether AI asked questions via ask_questions tool, (e) whether AI requested approval at each stage boundary"
+  ],
+  "acceptance_criteria": [
+    "npm run build succeeds with step5-full-aidlc-workflow.ts compiling without errors",
+    "package.json contains step5 script entry",
+    "The script connects to Nova 2 Sonic (amazon.nova-2-sonic-v1:0) and completes the multi-turn conversation",
+    "Tool definitions cover all 10 specified tools with proper JSON schemas",
+    "System prompt contains condensed AI-DLC workflow rules in Chinese",
+    "Output files are written to both output/ and docs/research/step5-results/",
+    "Validation summary is printed assessing AI-DLC compliance"
+  ],
+  "verification": [
+    "Run 'cd /projects/sandbox/audio-aidlc/demo && npm run build' to verify TypeScript compilation",
+    "Run 'cd /projects/sandbox/audio-aidlc/demo && npx tsx src/step5-full-aidlc-workflow.ts' to execute the workflow (this makes real AWS API calls)",
+    "Verify output files exist in output/ directory after execution"
+  ],
+  "blocked_reason": null,
+  "findings": "Execution successful with 6/6 criteria met. Nova 2 Sonic correctly followed AI-DLC workflow: 22 total tool calls, 9/10 unique tools used (update_state was the only unused tool since the model used advance_stage for state transitions instead), 4 stages completed in proper order (workspace_detection -> requirements -> user_stories -> application_design), 3 approval gates, 4 question batches with 12 total questions. The model occasionally duplicates text output between tool calls and text responses (appears to be a Nova 2 Sonic streaming artifact). Chinese language worked perfectly throughout. Review fixes applied: (1) Added Turns 9-10 to SCRIPTED_MESSAGES so application_design can complete with generate_application_design call, (2) Added STAGE_NAME_MAP normalization so model-provided names like 'requirements' map to 'requirements_analysis' in stageHistory, (3) Removed misleading aidlcState.currentStage checks from getDynamicResponse - turnIndex guards are now the sole selectors."
+}

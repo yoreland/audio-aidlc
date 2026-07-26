@@ -1,0 +1,24 @@
+{
+  "task_id": "task-step6-hybrid-aidlc",
+  "task_description": "Create step6-hybrid-aidlc.ts that validates hybrid architecture: Nova 2 Sonic as orchestrator + Claude Sonnet 4.6 as spec generation engine. Tool handlers for generate_*_spec call Claude via Bedrock to produce AI-DLC standard quality spec documents instead of simple string concatenation.",
+  "status": "completed",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null,
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "test_quality": "pass",
+    "docker_build": "skipped",
+    "summary": "Build (tsc) succeeds with no errors. Runtime execution (npm run step6) completes with exit 0, producing all 6 output files. Claude-generated documents show 4-8x quality improvement over step5 baseline. All 9 tools used, 22 tool calls, 3 Claude generations. Requirements: 244 lines with full intent analysis, Gherkin acceptance criteria. User stories: 226 lines with INVEST-compliant stories and detailed personas. Application design: 326 lines with full component/service/dependency architecture (vs step5's empty file)."
+  },
+  "post_review_fixes": {
+    "status": "completed",
+    "review_file": "2026-07-26-064900-review.md",
+    "issues_fixed": [
+      "Removed 3 unused answer-map constants (dead code from step5)",
+      "Hoisted BedrockRuntimeClient for Claude to module scope (reuses TCP connection and credential cache)",
+      "Added AbortController with 60s timeout on Claude InvokeModel calls (prevents connection leaks)",
+      "Fixed error masking: tool result JSON now reports success: false when Claude call fails"
+    ]
+  }
+}
