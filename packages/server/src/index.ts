@@ -1,10 +1,47 @@
 import "dotenv/config";
-import { createServer } from "node:http";
+import { createServer, IncomingMessage, ServerResponse } from "node:http";
+import { existsSync, statSync, createReadStream } from "node:fs";
+import { join, extname, resolve } from "node:path";
 import { WebSocketServer } from "ws";
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers";
 import { handleConnection } from "./ws-handler.js";
 
 const PORT = parseInt(process.env.PORT || "3001", 10);
+
+/**
+ * Directory containing the built static web assets.
+ * In the Docker container this is /app/packages/web/dist/.
+ * In development this defaults to ../web/dist relative to server dist.
+ */
+const STATIC_DIR = resolve(
+  process.env.STATIC_DIR || join(import.meta.dirname, "../../web/dist")
+);
+
+/** Simple MIME type map for common static file extensions. */
+const MIME_TYPES: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".mjs": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".json": "application/json; charset=utf-8",
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".ico": "image/x-icon",
+  ".woff": "font/woff",
+  ".woff2": "font/woff2",
+  ".ttf": "font/ttf",
+  ".otf": "font/otf",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".webm": "audio/webm",
+  ".ogg": "audio/ogg",
+  ".webp": "image/webp",
+  ".map": "application/json",
+  ".txt": "text/plain; charset=utf-8",
+};
 
 /**
  * Validate AWS credentials are available before starting the server.
@@ -28,10 +65,49 @@ async function validateCredentials(): Promise<boolean> {
   }
 }
 
-const server = createServer((_req, res) => {
+/** Serve a static file or fall back to index.html for SPA routing. */
+function handleHttpRequest(req: IncomingMessage, res: ServerResponse): void {
+  const url = new URL(req.url || "/", `http://localhost:${PORT}`);
+  const pathname = url.pathname;
+
+  // Health check endpoint
+  if (pathname === "/health") {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ status: "ok", service: "audio-aidlc-server" }));
+    return;
+  }
+
+  // Attempt to serve a static file
+  const safePath = pathname.replace(/\.\./g, "");
+  let filePath = join(STATIC_DIR, safePath);
+
+  // If path is a directory, look for index.html inside it
+  if (existsSync(filePath) && statSync(filePath).isDirectory()) {
+    filePath = join(filePath, "index.html");
+  }
+
+  if (existsSync(filePath) && statSync(filePath).isFile()) {
+    const ext = extname(filePath).toLowerCase();
+    const contentType = MIME_TYPES[ext] || "application/octet-stream";
+    res.writeHead(200, { "Content-Type": contentType });
+    createReadStream(filePath).pipe(res);
+    return;
+  }
+
+  // SPA fallback: serve index.html for any path that doesn't match a real file
+  const indexPath = join(STATIC_DIR, "index.html");
+  if (existsSync(indexPath)) {
+    res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+    createReadStream(indexPath).pipe(res);
+    return;
+  }
+
+  // If no static dir is available, return basic JSON response
   res.writeHead(200, { "Content-Type": "application/json" });
   res.end(JSON.stringify({ status: "ok", service: "audio-aidlc-server" }));
-});
+}
+
+const server = createServer(handleHttpRequest);
 
 const wss = new WebSocketServer({ server });
 
@@ -51,6 +127,7 @@ validateCredentials().then((valid) => {
   server.listen(PORT, () => {
     console.log(`[Server] Listening on port ${PORT}`);
     console.log(`[Server] WebSocket endpoint: ws://localhost:${PORT}`);
+    console.log(`[Server] Static files: ${STATIC_DIR}`);
   });
 });
 
