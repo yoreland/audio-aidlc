@@ -1,0 +1,26 @@
+{
+  "id": "FEAT-004",
+  "type": "fix",
+  "description": "Address 5 issues from semantic review: (1) Add threading.Lock to task_store.py, (2) Replace deprecated asyncio.get_event_loop() with asyncio.get_running_loop(), (3) Add max_length validation on context field, (4) Fix port mismatch in __main__ to use 8080, (5) Add truncation for get_task_result in step7.",
+  "status": "in_progress",
+  "steps": [
+    "Add threading.Lock to task_store.py around create_task, update_task, and _persist_task to protect shared state from concurrent thread access",
+    "Replace asyncio.get_event_loop() with asyncio.get_running_loop() in main.py dispatch_task function",
+    "Add max_length=100000 (or similar reasonable limit) to the context Field in TaskRequest model in main.py",
+    "Change the port in main.py __main__ block from 8001 to 8080 to match start.sh and step7",
+    "Add result truncation in step7-async-aidlc.ts get_task_result handler with a note that full document is saved to file"
+  ],
+  "acceptance_criteria": [
+    "task_store.py uses threading.Lock around state mutations",
+    "main.py uses asyncio.get_running_loop() instead of asyncio.get_event_loop()",
+    "TaskRequest.context has a max_length constraint",
+    "main.py __main__ uses port 8080",
+    "step7 get_task_result returns truncated result with a note about full document on disk"
+  ],
+  "verification": [
+    "cd sub-agents/spec-writer && PYENV_VERSION=3.10.20 python -c 'from main import app; print(\"OK\")'",
+    "cd demo && npx tsc --noEmit"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

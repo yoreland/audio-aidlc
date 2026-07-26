@@ -3,10 +3,15 @@ In-memory + file-based task store for spec generation tasks.
 
 Tasks are stored in memory for fast access and persisted to disk as JSON files
 in the tasks/ directory for durability across restarts.
+
+Thread-safety: A threading.Lock protects all mutations to the shared _tasks dict
+since background generation runs in a ThreadPoolExecutor while the async event
+loop reads the same state concurrently.
 """
 
 import json
 import os
+import threading
 import time
 from typing import Optional, Dict, Any
 
@@ -14,6 +19,9 @@ TASKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tasks")
 
 # In-memory cache
 _tasks: Dict[str, Dict[str, Any]] = {}
+
+# Lock for thread-safe access to _tasks and disk persistence
+_lock = threading.Lock()
 
 
 def _ensure_tasks_dir() -> None:
@@ -52,8 +60,9 @@ def create_task(task_id: str, doc_type: str, context: str) -> Dict[str, Any]:
         "completed_at": None,
     }
 
-    _tasks[task_id] = task
-    _persist_task(task)
+    with _lock:
+        _tasks[task_id] = task
+        _persist_task(task)
     return task
 
 
@@ -78,24 +87,32 @@ def update_task(
     Raises:
         KeyError: If task_id does not exist.
     """
-    task = get_task(task_id)
-    if task is None:
-        raise KeyError(f"Task {task_id} not found")
+    with _lock:
+        task = _tasks.get(task_id)
+        if task is None:
+            # Try loading from disk (outside lock would race, so do inside)
+            file_path = _task_file_path(task_id)
+            if os.path.exists(file_path):
+                with open(file_path, "r", encoding="utf-8") as f:
+                    task = json.load(f)
+                _tasks[task_id] = task
+            else:
+                raise KeyError(f"Task {task_id} not found")
 
-    if status is not None:
-        task["status"] = status
-    if result is not None:
-        task["result"] = result
-    if error is not None:
-        task["error"] = error
+        if status is not None:
+            task["status"] = status
+        if result is not None:
+            task["result"] = result
+        if error is not None:
+            task["error"] = error
 
-    task["updated_at"] = time.time()
+        task["updated_at"] = time.time()
 
-    if status == "completed" or status == "failed":
-        task["completed_at"] = time.time()
+        if status == "completed" or status == "failed":
+            task["completed_at"] = time.time()
 
-    _tasks[task_id] = task
-    _persist_task(task)
+        _tasks[task_id] = task
+        _persist_task(task)
     return task
 
 
@@ -107,19 +124,20 @@ def get_task(task_id: str) -> Optional[Dict[str, Any]]:
         task_id: The task identifier.
 
     Returns:
-        The task dict, or None if not found.
+        A copy of the task dict, or None if not found.
     """
-    # Check in-memory cache first
-    if task_id in _tasks:
-        return _tasks[task_id]
+    with _lock:
+        # Check in-memory cache first
+        if task_id in _tasks:
+            return _tasks[task_id].copy()
 
-    # Try loading from disk
-    file_path = _task_file_path(task_id)
-    if os.path.exists(file_path):
-        with open(file_path, "r", encoding="utf-8") as f:
-            task = json.load(f)
-        _tasks[task_id] = task
-        return task
+        # Try loading from disk
+        file_path = _task_file_path(task_id)
+        if os.path.exists(file_path):
+            with open(file_path, "r", encoding="utf-8") as f:
+                task = json.load(f)
+            _tasks[task_id] = task
+            return task.copy()
 
     return None
 

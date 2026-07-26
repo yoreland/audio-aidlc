@@ -34,6 +34,7 @@ class TaskRequest(BaseModel):
     context: str = Field(
         ...,
         description="Context information for document generation (Q&A data from Nova Sonic)",
+        max_length=100000,
     )
     task_id: Optional[str] = Field(
         default=None,
@@ -96,25 +97,33 @@ async def dispatch_task(request: TaskRequest) -> TaskResponse:
     """
     task_id = request.task_id or str(uuid.uuid4())
 
-    # Validate doc_type
-    valid_types = ["requirements_spec", "user_stories", "app_design"]
-    if request.doc_type not in valid_types:
+    # Normalize doc_type (accept both step7 naming and internal naming)
+    doc_type_map = {
+        "requirements": "requirements_spec",
+        "requirements_spec": "requirements_spec",
+        "user_stories": "user_stories",
+        "application_design": "app_design",
+        "app_design": "app_design",
+    }
+    normalized_doc_type = doc_type_map.get(request.doc_type)
+    if normalized_doc_type is None:
+        valid_types = list(doc_type_map.keys())
         raise HTTPException(
             status_code=400,
             detail=f"Invalid doc_type: {request.doc_type}. Must be one of: {valid_types}",
         )
 
     # Create task in store
-    create_task(task_id, request.doc_type, request.context)
+    create_task(task_id, normalized_doc_type, request.context)
 
     # Dispatch background generation
-    loop = asyncio.get_event_loop()
-    loop.run_in_executor(None, _run_generation_in_background, task_id, request.doc_type, request.context)
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(None, _run_generation_in_background, task_id, normalized_doc_type, request.context)
 
     return TaskResponse(
         task_id=task_id,
         status="dispatched",
-        message=f"Task dispatched for {request.doc_type} generation",
+        message=f"Task dispatched for {normalized_doc_type} generation",
     )
 
 
@@ -154,4 +163,4 @@ async def health_check() -> HealthResponse:
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=8001)
+    uvicorn.run(app, host="0.0.0.0", port=8080)
