@@ -1,0 +1,598 @@
+/*
+ * Spec Writer real-time dashboard.
+ *
+ * Dependency free: no framework, no bundler, no CDN. The file is served as a
+ * static asset by the FastAPI sub-agent and works fully offline.
+ *
+ * Data flow: WebSocket /ws delivers a `snapshot` message on connect and then
+ * incremental events (task_created, task_updated, task_completed, task_failed,
+ * workflow_event, pong). GET /tasks is used as a refetch on reconnect and
+ * GET /tasks/{task_id} supplies the full document for the preview panel.
+ */
+
+(function () {
+  "use strict";
+
+  // --- Configuration ---
+
+  var PING_INTERVAL_MS = 25000;
+  var BACKOFF_STEPS_MS = [1000, 2000, 4000, 8000, 10000];
+  var EVENT_LOG_LIMIT = 100;
+  var ELAPSED_TICK_MS = 1000;
+
+  var STAGES = [
+    { key: "workspace_detection", label: "工作区检测" },
+    { key: "requirements_analysis", label: "需求分析" },
+    { key: "user_stories", label: "用户故事" },
+    { key: "workflow_planning", label: "工作流规划" },
+    { key: "application_design", label: "应用设计" }
+  ];
+
+  var DOC_TYPE_LABELS = {
+    requirements_spec: "需求规格文档",
+    user_stories: "用户故事文档",
+    app_design: "应用设计文档"
+  };
+
+  var STATUS_LABELS = {
+    pending: "等待中",
+    dispatched: "已分发",
+    in_progress: "生成中",
+    completed: "已完成",
+    failed: "失败"
+  };
+
+  var EVENT_LABELS = {
+    snapshot: "快照",
+    task_created: "任务创建",
+    task_updated: "任务更新",
+    task_completed: "任务完成",
+    task_failed: "任务失败",
+    workflow_event: "工作流",
+    pong: "心跳"
+  };
+
+  // --- State ---
+
+  var state = {
+    tasks: {},          // task_id -> task summary
+    taskOrder: [],      // task_id insertion order
+    workflow: { current_stage: null, stage_history: [], event_count: 0 },
+    events: [],         // most recent first
+    eventTotal: 0,
+    selectedTaskId: null,
+    connection: "connecting"
+  };
+
+  var socket = null;
+  var backoffIndex = 0;
+  var pingTimer = null;
+  var reconnectTimer = null;
+  var closedByUnload = false;
+
+  // --- DOM references ---
+
+  var el = {
+    connIndicator: document.getElementById("conn-indicator"),
+    connText: document.getElementById("conn-text"),
+    eventCounter: document.getElementById("event-counter"),
+    serverInfo: document.getElementById("server-info"),
+    stageTimeline: document.getElementById("stage-timeline"),
+    currentStageHint: document.getElementById("current-stage-hint"),
+    workflowCount: document.getElementById("workflow-count"),
+    taskCount: document.getElementById("task-count"),
+    taskList: document.getElementById("task-list"),
+    previewTitle: document.getElementById("preview-title"),
+    previewBody: document.getElementById("preview-body"),
+    eventLog: document.getElementById("event-log")
+  };
+
+  // --- Helpers ---
+
+  function escapeHtml(value) {
+    return String(value === null || value === undefined ? "" : value)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  function formatTime(ts) {
+    if (!ts) return "--:--:--";
+    var date = new Date(ts * 1000);
+    var pad = function (n) { return n < 10 ? "0" + n : String(n); };
+    return pad(date.getHours()) + ":" + pad(date.getMinutes()) + ":" + pad(date.getSeconds());
+  }
+
+  function formatDuration(seconds) {
+    if (seconds < 0 || !isFinite(seconds)) return "0.0s";
+    if (seconds < 60) return seconds.toFixed(1) + "s";
+    var mins = Math.floor(seconds / 60);
+    var rest = Math.floor(seconds % 60);
+    return mins + "m" + (rest < 10 ? "0" + rest : rest) + "s";
+  }
+
+  function docTypeLabel(docType) {
+    if (!docType) return "未知类型";
+    return DOC_TYPE_LABELS[docType] || docType;
+  }
+
+  function statusLabel(status) {
+    return STATUS_LABELS[status] || status || "未知";
+  }
+
+  function taskElapsedSeconds(task) {
+    var start = task.created_at || 0;
+    if (!start) return 0;
+    var end = task.status === "completed" || task.status === "failed"
+      ? (task.completed_at || task.updated_at || start)
+      : Date.now() / 1000;
+    return end - start;
+  }
+
+  // --- Minimal markdown renderer ---
+  // Input is HTML-escaped FIRST, so document text can never inject markup.
+
+  function renderInline(text) {
+    return text
+      .replace(/`([^`]+)`/g, "<code>$1</code>")
+      .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+  }
+
+  function renderMarkdown(source) {
+    var lines = escapeHtml(source).split(/\r?\n/);
+    var html = [];
+    var inCode = false;
+    var inList = false;
+
+    function closeList() {
+      if (inList) {
+        html.push("</ul>");
+        inList = false;
+      }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var line = lines[i];
+
+      if (/^\s*```/.test(line)) {
+        if (inCode) {
+          html.push("</pre>");
+          inCode = false;
+        } else {
+          closeList();
+          html.push("<pre>");
+          inCode = true;
+        }
+        continue;
+      }
+
+      if (inCode) {
+        html.push(line);
+        continue;
+      }
+
+      var heading = /^(#{1,6})\s+(.*)$/.exec(line);
+      if (heading) {
+        closeList();
+        var level = Math.min(heading[1].length, 3);
+        html.push("<h" + level + ">" + renderInline(heading[2]) + "</h" + level + ">");
+        continue;
+      }
+
+      var bullet = /^\s*[-*+]\s+(.*)$/.exec(line);
+      if (bullet) {
+        if (!inList) {
+          html.push("<ul>");
+          inList = true;
+        }
+        html.push("<li>" + renderInline(bullet[1]) + "</li>");
+        continue;
+      }
+
+      if (!line.trim()) {
+        closeList();
+        continue;
+      }
+
+      closeList();
+      html.push("<p>" + renderInline(line) + "</p>");
+    }
+
+    if (inCode) html.push("</pre>");
+    closeList();
+
+    return html.join("\n");
+  }
+
+  // --- Rendering ---
+
+  function renderConnection() {
+    var labels = {
+      connecting: "连接中...",
+      connected: "已连接",
+      reconnecting: "重连中...",
+      disconnected: "已断开"
+    };
+    el.connIndicator.setAttribute("data-state", state.connection);
+    el.connText.textContent = labels[state.connection] || state.connection;
+  }
+
+  function renderCounters() {
+    el.eventCounter.textContent = "事件 " + state.eventTotal;
+    el.workflowCount.textContent = state.workflow.event_count || 0;
+    el.taskCount.textContent = state.taskOrder.length;
+  }
+
+  function renderStages() {
+    var current = state.workflow.current_stage;
+    var visited = {};
+    (state.workflow.stage_history || []).forEach(function (entry) {
+      if (entry && entry.stage) visited[entry.stage] = true;
+    });
+
+    var currentIndex = -1;
+    for (var s = 0; s < STAGES.length; s++) {
+      if (STAGES[s].key === current) currentIndex = s;
+    }
+
+    var html = STAGES.map(function (stage, index) {
+      var cls = "";
+      if (stage.key === current) {
+        cls = "current";
+      } else if (visited[stage.key] || (currentIndex >= 0 && index < currentIndex)) {
+        cls = "done";
+      }
+      return "<li class=\"" + cls + "\">" +
+        "<span class=\"stage-name\">" + escapeHtml(stage.label) + "</span>" +
+        "<span class=\"stage-key\">" + escapeHtml(stage.key) + "</span>" +
+        "</li>";
+    }).join("");
+
+    el.stageTimeline.innerHTML = html;
+
+    var label = "等待事件";
+    if (current) {
+      var match = STAGES.filter(function (s) { return s.key === current; })[0];
+      label = match ? match.label + " (" + current + ")" : current;
+    }
+    el.currentStageHint.textContent = "当前阶段: " + label;
+  }
+
+  function renderTasks() {
+    if (state.taskOrder.length === 0) {
+      el.taskList.innerHTML =
+        "<p class=\"empty\">暂无任务。启动 <code>npm run step7</code> 后任务会自动出现。</p>";
+      return;
+    }
+
+    var html = state.taskOrder.map(function (taskId) {
+      var task = state.tasks[taskId];
+      var status = task.status || "pending";
+      var canView = status === "completed" && (task.result_length || 0) > 0;
+      var errorRow = task.error
+        ? "<div class=\"task-error\">错误: " + escapeHtml(task.error) + "</div>"
+        : "";
+
+      return "<article class=\"task-card\" data-status=\"" + escapeHtml(status) + "\">" +
+        "<div class=\"task-head\">" +
+          "<span class=\"task-doc-type\">" + escapeHtml(docTypeLabel(task.doc_type)) + "</span>" +
+          "<span class=\"badge\" data-status=\"" + escapeHtml(status) + "\">" +
+            escapeHtml(statusLabel(status)) + "</span>" +
+        "</div>" +
+        "<div class=\"task-meta\">" +
+          "<span class=\"task-id\" title=\"" + escapeHtml(task.task_id) + "\">" +
+            escapeHtml(String(task.task_id).substring(0, 8)) + "</span>" +
+          "<span class=\"task-elapsed\" data-task-id=\"" + escapeHtml(task.task_id) + "\">耗时 " +
+            escapeHtml(formatDuration(taskElapsedSeconds(task))) + "</span>" +
+          "<span>文档 " + escapeHtml(String(task.result_length || 0)) + " 字符</span>" +
+          "<span>上下文 " + escapeHtml(String(task.context_length || 0)) + " 字符</span>" +
+        "</div>" +
+        errorRow +
+        "<div class=\"task-actions\">" +
+          "<button type=\"button\" data-view-task=\"" + escapeHtml(task.task_id) + "\"" +
+            (canView ? "" : " disabled") + ">查看文档</button>" +
+        "</div>" +
+      "</article>";
+    }).join("");
+
+    el.taskList.innerHTML = html;
+  }
+
+  function renderEventLog() {
+    var html = state.events.slice(0, EVENT_LOG_LIMIT).map(function (event) {
+      return "<li data-type=\"" + escapeHtml(event.type) + "\">" +
+        "<span class=\"ev-ts\">" + escapeHtml(formatTime(event.ts)) + "</span>" +
+        "<span class=\"ev-type\">" + escapeHtml(EVENT_LABELS[event.type] || event.type) + "</span>" +
+        "<span class=\"ev-detail\">" + escapeHtml(describeEvent(event)) + "</span>" +
+      "</li>";
+    }).join("");
+    el.eventLog.innerHTML = html;
+  }
+
+  function describeEvent(event) {
+    var data = event.data || {};
+    if (event.type === "workflow_event") {
+      var parts = [data.event_type || "unknown"];
+      if (data.stage) parts.push("stage=" + data.stage);
+      if (data.detail) {
+        var keys = Object.keys(data.detail).slice(0, 3);
+        keys.forEach(function (key) {
+          parts.push(key + "=" + shortValue(data.detail[key]));
+        });
+      }
+      return parts.join(" ");
+    }
+    if (data.task_id) {
+      var summary = String(data.task_id).substring(0, 8);
+      if (data.doc_type) summary += " " + data.doc_type;
+      if (data.status) summary += " " + data.status;
+      if (data.result_length) summary += " " + data.result_length + "chars";
+      if (data.error) summary += " " + data.error;
+      return summary;
+    }
+    return "";
+  }
+
+  function shortValue(value) {
+    if (value === null || value === undefined) return "-";
+    var text = typeof value === "object" ? JSON.stringify(value) : String(value);
+    return text.length > 40 ? text.substring(0, 40) + "..." : text;
+  }
+
+  function tickElapsed() {
+    var nodes = el.taskList.querySelectorAll(".task-elapsed");
+    for (var i = 0; i < nodes.length; i++) {
+      var taskId = nodes[i].getAttribute("data-task-id");
+      var task = state.tasks[taskId];
+      if (!task) continue;
+      nodes[i].textContent = "耗时 " + formatDuration(taskElapsedSeconds(task));
+    }
+  }
+
+  // --- State updates ---
+
+  function upsertTask(task) {
+    if (!task || !task.task_id) return;
+    var existing = state.tasks[task.task_id];
+    if (!existing) {
+      state.taskOrder.push(task.task_id);
+      state.tasks[task.task_id] = task;
+    } else {
+      // De-duplicate by task_id: the terminal update arrives twice
+      // (task_updated plus task_completed/task_failed).
+      Object.keys(task).forEach(function (key) {
+        if (task[key] !== null && task[key] !== undefined) existing[key] = task[key];
+      });
+    }
+  }
+
+  function pushEvent(event) {
+    state.events.unshift(event);
+    if (state.events.length > EVENT_LOG_LIMIT) {
+      state.events.length = EVENT_LOG_LIMIT;
+    }
+    state.eventTotal += 1;
+  }
+
+  function applySnapshot(message) {
+    var data = message.data || {};
+    state.tasks = {};
+    state.taskOrder = [];
+    (data.tasks || []).forEach(upsertTask);
+    state.workflow = data.workflow || { current_stage: null, stage_history: [], event_count: 0 };
+    state.events = (data.events || []).slice().reverse();
+    state.eventTotal = state.events.length;
+
+    if (data.server) {
+      el.serverInfo.textContent = data.server.service + " v" + data.server.version;
+    }
+
+    renderAll();
+  }
+
+  function applyEvent(message) {
+    switch (message.type) {
+      case "task_created":
+      case "task_updated":
+      case "task_completed":
+      case "task_failed":
+        upsertTask(message.data);
+        pushEvent(message);
+        renderTasks();
+        break;
+      case "workflow_event":
+        applyWorkflowEvent(message.data);
+        pushEvent(message);
+        renderStages();
+        break;
+      case "pong":
+        // Keep-alive reply, not worth logging.
+        return;
+      default:
+        pushEvent(message);
+        break;
+    }
+    renderCounters();
+    renderEventLog();
+  }
+
+  function applyWorkflowEvent(data) {
+    if (!data) return;
+    state.workflow.event_count = (state.workflow.event_count || 0) + 1;
+    if (data.stage && state.workflow.current_stage !== data.stage) {
+      state.workflow.stage_history = (state.workflow.stage_history || []).concat([
+        { stage: data.stage, ts: Date.now() / 1000 }
+      ]);
+      state.workflow.current_stage = data.stage;
+    }
+  }
+
+  function renderAll() {
+    renderConnection();
+    renderCounters();
+    renderStages();
+    renderTasks();
+    renderEventLog();
+  }
+
+  // --- HTTP calls ---
+
+  function refetchTasks() {
+    fetch("/tasks", { headers: { Accept: "application/json" } })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (payload) {
+        state.tasks = {};
+        state.taskOrder = [];
+        (payload.tasks || []).forEach(upsertTask);
+        renderTasks();
+        renderCounters();
+      })
+      .catch(function (err) {
+        console.warn("refetch /tasks failed:", err);
+      });
+  }
+
+  function showDocument(taskId) {
+    var task = state.tasks[taskId];
+    el.previewTitle.textContent = docTypeLabel(task && task.doc_type) + " - 加载中...";
+    el.previewBody.innerHTML = "<p class=\"empty\">正在获取文档...</p>";
+
+    fetch("/tasks/" + encodeURIComponent(taskId), { headers: { Accept: "application/json" } })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (payload) {
+        state.selectedTaskId = taskId;
+        var content = payload.result || payload.error || "(文档为空)";
+        el.previewTitle.textContent =
+          docTypeLabel(payload.doc_type) + " - " + String(taskId).substring(0, 8) +
+          " (" + (payload.result ? payload.result.length : 0) + " 字符)";
+        el.previewBody.innerHTML = renderMarkdown(content);
+        el.previewBody.scrollTop = 0;
+      })
+      .catch(function (err) {
+        el.previewTitle.textContent = "文档加载失败";
+        el.previewBody.innerHTML = "<p class=\"empty\">" + escapeHtml(String(err)) + "</p>";
+      });
+  }
+
+  // --- WebSocket lifecycle ---
+
+  function wsUrl() {
+    return location.origin.replace(/^http/, "ws") + "/ws";
+  }
+
+  function setConnection(next) {
+    state.connection = next;
+    renderConnection();
+  }
+
+  function stopPing() {
+    if (pingTimer !== null) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  }
+
+  function startPing() {
+    stopPing();
+    pingTimer = setInterval(function () {
+      if (socket && socket.readyState === WebSocket.OPEN) {
+        try {
+          socket.send("ping");
+        } catch (err) {
+          console.warn("ping failed:", err);
+        }
+      }
+    }, PING_INTERVAL_MS);
+  }
+
+  function scheduleReconnect() {
+    if (closedByUnload || reconnectTimer !== null) return;
+    var delay = BACKOFF_STEPS_MS[Math.min(backoffIndex, BACKOFF_STEPS_MS.length - 1)];
+    backoffIndex += 1;
+    setConnection("reconnecting");
+    reconnectTimer = setTimeout(function () {
+      reconnectTimer = null;
+      connect();
+    }, delay);
+  }
+
+  function connect() {
+    var wasReconnect = backoffIndex > 0;
+    setConnection(wasReconnect ? "reconnecting" : "connecting");
+
+    try {
+      socket = new WebSocket(wsUrl());
+    } catch (err) {
+      console.warn("websocket construction failed:", err);
+      scheduleReconnect();
+      return;
+    }
+
+    socket.onopen = function () {
+      backoffIndex = 0;
+      setConnection("connected");
+      startPing();
+      if (wasReconnect) {
+        // The snapshot covers the state, but refetch anyway so a snapshot
+        // that raced with a task update cannot leave the UI stale.
+        refetchTasks();
+      }
+    };
+
+    socket.onmessage = function (event) {
+      var message;
+      try {
+        message = JSON.parse(event.data);
+      } catch (err) {
+        console.warn("bad message:", event.data);
+        return;
+      }
+      if (message.type === "snapshot") {
+        applySnapshot(message);
+      } else {
+        applyEvent(message);
+      }
+    };
+
+    socket.onclose = function () {
+      stopPing();
+      socket = null;
+      if (closedByUnload) return;
+      setConnection("disconnected");
+      scheduleReconnect();
+    };
+
+    socket.onerror = function () {
+      // onclose always follows, reconnect is handled there.
+      setConnection("disconnected");
+    };
+  }
+
+  // --- Wiring ---
+
+  el.taskList.addEventListener("click", function (event) {
+    var target = event.target;
+    if (!target || !target.getAttribute) return;
+    var taskId = target.getAttribute("data-view-task");
+    if (taskId) showDocument(taskId);
+  });
+
+  window.addEventListener("beforeunload", function () {
+    closedByUnload = true;
+    stopPing();
+    if (socket) socket.close();
+  });
+
+  setInterval(tickElapsed, ELAPSED_TICK_MS);
+  renderAll();
+  refetchTasks();
+  connect();
+})();

@@ -7,6 +7,7 @@ via GET /tasks/{task_id}.
 """
 
 import asyncio
+import os
 import threading
 import time
 import uuid
@@ -14,6 +15,8 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi.responses import RedirectResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from agent import generate_spec
@@ -29,6 +32,9 @@ from task_store import (
 
 SERVICE_NAME = "spec-writer"
 SERVICE_VERSION = "1.0.0"
+
+# Static dashboard directory, resolved from this file so any cwd works
+DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard")
 
 # Number of recent bus events replayed to a freshly connected dashboard client
 SNAPSHOT_EVENT_LIMIT = 50
@@ -421,6 +427,20 @@ async def dashboard_stream(websocket: WebSocket) -> None:
             if task is not None:
                 task.cancel()
         bus.unsubscribe(queue)
+
+
+@app.get("/", include_in_schema=False)
+async def dashboard_root() -> RedirectResponse:
+    """Send browsers hitting the service root to the dashboard."""
+    return RedirectResponse(url="/dashboard/")
+
+
+# Mounted last so the API routes above are never shadowed by static files.
+app.mount(
+    "/dashboard",
+    StaticFiles(directory=DASHBOARD_DIR, html=True),
+    name="dashboard",
+)
 
 
 if __name__ == "__main__":

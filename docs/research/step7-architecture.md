@@ -180,3 +180,13 @@ Key things to observe:
 4. **Port 8080**: Matches AgentCore's default port convention and is configured in step7's `SUB_AGENT_URL` constant.
 
 5. **Polling over callbacks**: Simpler to implement and debug. Nova Sonic naturally supports periodic checking via tool calls. A production system could use WebSockets or server-sent events.
+
+## Real-time dashboard (roadmap item 2)
+
+Polling tells Nova Sonic when a document is ready, but it gives a human no view of what is
+happening. Roadmap item 2 adds an in-process event bus, a `/ws` WebSocket stream, a
+`POST /events` endpoint for workflow events published by the orchestrator, and a
+dependency-free dashboard served at `http://localhost:8080/dashboard/`.
+
+See [step8-dashboard.md](step8-dashboard.md) for the architecture, the full event schema and
+the run instructions.

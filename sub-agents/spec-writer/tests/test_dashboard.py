@@ -279,6 +279,37 @@ def test_full_subscriber_queue_drops_oldest(spec_app):
     assert events.bus.subscriber_count() == 0
 
 
+def test_dashboard_index_is_served(client):
+    """GET /dashboard/ must serve the static index.html (StaticFiles html=True)."""
+    response = client.get("/dashboard/")
+    assert response.status_code == 200
+    assert "text/html" in response.headers["content-type"]
+    body = response.text
+    assert "Spec Writer" in body
+    assert 'src="app.js"' in body
+    assert 'href="styles.css"' in body
+    # The UI must work offline: no CDN scripts or stylesheets
+    assert "http://" not in body
+    assert "https://" not in body
+
+
+def test_dashboard_assets_are_served(client):
+    for path, expected in (("/dashboard/app.js", "javascript"), ("/dashboard/styles.css", "css")):
+        response = client.get(path)
+        assert response.status_code == 200, path
+        assert expected in response.headers["content-type"]
+
+
+def test_root_redirects_to_dashboard(client):
+    response = client.get("/", follow_redirects=False)
+    assert response.status_code in (307, 308)
+    assert response.headers["location"] == "/dashboard/"
+
+    followed = client.get("/")
+    assert followed.status_code == 200
+    assert "Spec Writer" in followed.text
+
+
 @pytest.mark.parametrize("doc_type", ["nonsense", ""])
 def test_invalid_doc_type_still_rejected(client, doc_type):
     response = client.post("/tasks", json={"doc_type": doc_type, "context": "ctx"})
