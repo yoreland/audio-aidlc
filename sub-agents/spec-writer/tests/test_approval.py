@@ -153,6 +153,15 @@ class TestRegenerateEndpoint:
             json={"rejection_reason": "Add more detail"},
         )
 
+        # Capture calls to generate_spec so we can verify the enhanced context
+        captured_calls = []
+
+        def _capturing_generate_spec(doc_type, context):
+            captured_calls.append({"doc_type": doc_type, "context": context})
+            return FAKE_DOC
+
+        monkeypatch.setattr(main_module, "generate_spec", _capturing_generate_spec)
+
         # Regenerate
         response = client.post(
             f"/tasks/{task_id}/regenerate",
@@ -165,9 +174,19 @@ class TestRegenerateEndpoint:
         assert payload["new_task_id"] != task_id
         assert payload["status"] == "dispatched"
 
-        # The new task should exist and eventually complete
-        new_task = _wait_for_status(client, payload["new_task_id"], {"completed", "in_progress", "pending"})
+        # Wait for the new task to actually complete
+        new_task = _wait_for_status(client, payload["new_task_id"], {"completed"})
         assert new_task["task_id"] == payload["new_task_id"]
+        assert new_task["status"] == "completed"
+
+        # Verify generate_spec was called with the enhanced context containing
+        # the rejection feedback and additional instructions
+        assert len(captured_calls) >= 1
+        regen_call = captured_calls[-1]
+        assert "USER FEEDBACK" in regen_call["context"]
+        assert "Add more detail" in regen_call["context"]
+        assert "REVISION INSTRUCTIONS" in regen_call["context"]
+        assert "Include performance requirements" in regen_call["context"]
 
     def test_regenerate_non_rejected_task_400(self, client, main_module, monkeypatch):
         task_id = _create_completed_task(client, main_module, monkeypatch, "regen-not-rejected")

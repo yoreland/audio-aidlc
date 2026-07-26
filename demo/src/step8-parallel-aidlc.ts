@@ -1301,7 +1301,8 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
 
       const items: ParallelDispatchItem[] = specs.map((spec) => ({
         docType: spec.doc_type,
-        context: buildClaudeContext(spec.doc_type, {
+        // Use model-supplied context when available; fall back to generic context
+        context: spec.context || buildClaudeContext(spec.doc_type, {
           questionsAsked,
           answersRecorded,
         }),
