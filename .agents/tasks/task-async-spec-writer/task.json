@@ -2,7 +2,7 @@
   "task_id": "task-async-spec-writer",
   "task_description": "Implement MVP async flow: Nova Sonic (TypeScript) dispatches spec generation tasks to an AgentCore sub-agent (Python/Strands) via HTTP, proving the audio stream is not blocked during document generation. The sub-agent independently generates requirements, user stories, and application design specs using Claude via Bedrock.",
   "status": "completed",
-  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004"],
   "blocked_reason": null,
   "verification": {
     "build": "pass",
