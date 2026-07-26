@@ -47,6 +47,7 @@ def spec_app(app_modules):
     events = app_modules["events"]
 
     task_store._tasks.clear()
+    task_store._disk_cache.clear()
     for path in glob.glob(os.path.join(task_store.TASKS_DIR, "*.json")):
         os.remove(path)
 

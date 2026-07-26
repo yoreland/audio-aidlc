@@ -8,7 +8,9 @@ via GET /tasks/{task_id}.
 
 import asyncio
 import json
+import logging
 import os
+import secrets
 import threading
 import time
 import uuid
@@ -16,8 +18,8 @@ from contextlib import asynccontextmanager
 from typing import Any, Dict, List, Optional
 from urllib.parse import urlsplit
 
-from fastapi import FastAPI, Header, HTTPException, WebSocket, WebSocketDisconnect
-from fastapi.responses import RedirectResponse
+from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+from fastapi.responses import JSONResponse, RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
@@ -32,8 +34,16 @@ from task_store import (
     register_listener,
 )
 
+logger = logging.getLogger(__name__)
+
 SERVICE_NAME = "spec-writer"
 SERVICE_VERSION = "1.0.0"
+
+# Identity of this process. The dashboard de-duplicates events by sequence number,
+# and `seq` restarts at 1 whenever the process does, so the client needs to know
+# it is talking to a different server and must forget the numbers it retired.
+BOOT_ID = uuid.uuid4().hex
+STARTED_AT = time.time()
 
 # Static dashboard directory, resolved from this file so any cwd works
 DASHBOARD_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard")
@@ -54,6 +64,14 @@ STAGE_ADVANCING_EVENT_TYPES = frozenset(
 # Event type that starts a fresh orchestrator session and resets the snapshot
 SESSION_START_EVENT_TYPE = "session_start"
 
+# How long the active orchestrator session may stay silent before an event from a
+# different session_id is allowed to take the workflow snapshot over. Below that,
+# a second concurrent run is tagged instead of blanking the running timeline.
+SESSION_TAKEOVER_IDLE_SECONDS = 120.0
+
+# Number of foreign session ids remembered in the snapshot
+FOREIGN_SESSION_LIMIT = 8
+
 # Hard limits on untrusted POST /events input
 EVENT_TYPE_MAX_CHARS = 64
 EVENT_STAGE_MAX_CHARS = 64
@@ -61,9 +79,24 @@ EVENT_DETAIL_MAX_CHARS = 8000
 WORKFLOW_COUNTER_LIMIT = 64
 COUNTER_OVERFLOW_KEY = "other"
 
-# Optional shared secret. When set, /ws and POST /events require it
-# (query parameter ?token=... on the socket, X-Dashboard-Token header on HTTP).
+# Outer bound enforced by pydantic itself, so a multi-megabyte event_type or stage
+# is rejected by validation instead of reaching the business rules above.
+EVENT_FIELD_HARD_MAX_CHARS = 4096
+
+# Largest POST /events body accepted at all. Checked against Content-Length before
+# the body is read, so an oversized payload is never deserialized. 8000 detail
+# characters can be up to 4 bytes each in UTF-8, plus envelope slack.
+EVENT_BODY_MAX_BYTES = 64 * 1024
+
+# Optional shared secret. When set, every endpoint that reads or writes task and
+# workflow state requires it (query parameter ?token=... or the subprotocol
+# dashboard-token.<token> on the socket, X-Dashboard-Token header on HTTP).
 DASHBOARD_TOKEN = (os.environ.get("SPEC_WRITER_DASHBOARD_TOKEN") or "").strip()
+
+# WebSocket subprotocol carrying the token, so the secret stays out of the URL
+# (and therefore out of the uvicorn access log). Browsers cannot set headers on a
+# WebSocket handshake, but they can request a subprotocol.
+TOKEN_SUBPROTOCOL_PREFIX = "dashboard-token."
 
 # Extra browser origins allowed to open the WebSocket, comma separated.
 # Loopback origins are always allowed; a request with no Origin header (curl,
@@ -76,6 +109,22 @@ EXTRA_ALLOWED_ORIGINS = frozenset(
 
 LOOPBACK_HOSTS = frozenset({"localhost", "127.0.0.1", "::1", "[::1]", "0.0.0.0"})
 
+# Interface the process binds when started through `python main.py` or start.sh.
+BIND_HOST = (os.environ.get("SPEC_WRITER_HOST") or "127.0.0.1").strip()
+
+
+def _host_is_loopback(host: str) -> bool:
+    """True only for interfaces reachable from this machine alone."""
+    normalized = (host or "").strip().strip("[]").lower()
+    return normalized in {"localhost", "::1"} or normalized.startswith("127.")
+
+
+# A non-loopback bind is reachable by anything that can route to the port, and the
+# Origin check cannot help there because a non-browser client simply omits the
+# header. In that configuration the token stops being optional: without one the
+# authenticated endpoints fail closed instead of serving generated documents.
+BIND_IS_LOOPBACK = _host_is_loopback(BIND_HOST)
+
 # Guard so the task_store listener is registered exactly once even if the
 # lifespan handler runs multiple times (e.g. repeated TestClient contexts).
 _listener_registered = False
@@ -85,15 +134,7 @@ _listener_registered = False
 # session_id in an event detail) clears it so a second `npm run step7` never
 # inherits the previous run's stage and counters.
 _workflow_lock = threading.Lock()
-_workflow_state: Dict[str, Any] = {
-    "session_id": None,
-    "current_stage": None,
-    "stage_history": [],
-    "event_count": 0,
-    "counters": {},
-    "last_event": None,
-    "updated_at": None,
-}
+_workflow_state: Dict[str, Any] = {}
 
 
 def _blank_workflow_state(session_id: Optional[str] = None) -> Dict[str, Any]:
@@ -106,7 +147,15 @@ def _blank_workflow_state(session_id: Optional[str] = None) -> Dict[str, Any]:
         "counters": {},
         "last_event": None,
         "updated_at": None,
+        # Events seen from a different session_id while this one was still active.
+        # They are tagged rather than folded in, so two overlapping orchestrator
+        # runs cannot blank each other's timeline on every alternation.
+        "foreign_event_count": 0,
+        "foreign_sessions": [],
     }
+
+
+_workflow_state.update(_blank_workflow_state())
 
 
 def _workflow_snapshot() -> Dict[str, Any]:
@@ -120,6 +169,8 @@ def _workflow_snapshot() -> Dict[str, Any]:
             "counters": dict(_workflow_state["counters"]),
             "last_event": _workflow_state["last_event"],
             "updated_at": _workflow_state["updated_at"],
+            "foreign_event_count": _workflow_state["foreign_event_count"],
+            "foreign_sessions": list(_workflow_state["foreign_sessions"]),
         }
 
 
@@ -128,15 +179,24 @@ def _record_workflow_event(
     stage: Optional[str],
     detail: Optional[Dict[str, Any]],
     source: Optional[str],
-) -> None:
+) -> Dict[str, Any]:
     """
     Fold a workflow event into the module-level workflow snapshot.
 
-    Two rules keep the timeline honest:
-      * a new session (session_start, or a different session_id in the detail)
-        starts from a blank snapshot instead of inheriting the previous run;
+    Three rules keep the timeline honest:
+      * an explicit session_start always starts from a blank snapshot, so a second
+        `npm run step7` never inherits the previous run's stage and counters;
+      * an event from an unknown session_id without a session_start only takes the
+        snapshot over once the active session has been idle for
+        SESSION_TAKEOVER_IDLE_SECONDS (the "the session_start POST was lost" case);
+        while the active session is live, the foreign event is counted separately
+        instead of blanking a running timeline on every alternation;
       * only STAGE_ADVANCING_EVENT_TYPES move current_stage, so a late
         state_updated or ask_questions naming an earlier stage cannot rewind it.
+
+    Returns {"session_id": ..., "foreign": bool} so the published envelope can say
+    which session an event belongs to; the bus history is shared, so without that
+    tag a replayed log of two overlapping runs is unreadable.
     """
     session_id = None
     if isinstance(detail, dict):
@@ -144,15 +204,34 @@ def _record_workflow_event(
         if isinstance(candidate, str) and candidate.strip():
             session_id = candidate.strip()[:128]
 
+    now = time.time()
+
     with _workflow_lock:
         known_session = _workflow_state["session_id"]
-        starts_new_session = event_type == SESSION_START_EVENT_TYPE or (
+        is_other_session = (
             session_id is not None
             and known_session is not None
             and session_id != known_session
         )
-        if starts_new_session:
+        last_seen = _workflow_state["updated_at"] or 0.0
+        active_session_is_live = (now - last_seen) < SESSION_TAKEOVER_IDLE_SECONDS
+
+        if event_type == SESSION_START_EVENT_TYPE:
             _workflow_state.update(_blank_workflow_state(session_id or known_session))
+        elif is_other_session and active_session_is_live:
+            # A second orchestrator run overlapping the first one: record that it
+            # exists, leave the active timeline alone.
+            _workflow_state["foreign_event_count"] += 1
+            foreign = _workflow_state["foreign_sessions"]
+            if session_id not in foreign:
+                foreign.append(session_id)
+                del foreign[:-FOREIGN_SESSION_LIMIT]
+            return {"session_id": session_id, "foreign": True}
+        elif is_other_session:
+            # The active session went quiet long enough to be considered finished,
+            # so a new session id takes over even without a session_start event.
+            _workflow_state.update(_blank_workflow_state(session_id))
+
         if session_id is not None:
             _workflow_state["session_id"] = session_id
 
@@ -183,14 +262,56 @@ def _record_workflow_event(
             "detail": detail,
             "source": source,
         }
-        _workflow_state["updated_at"] = time.time()
+        _workflow_state["updated_at"] = now
+
+    return {"session_id": session_id, "foreign": False}
 
 
 def _token_ok(supplied: Optional[str]) -> bool:
-    """Check a caller supplied token against SPEC_WRITER_DASHBOARD_TOKEN."""
+    """
+    Check a caller supplied token against SPEC_WRITER_DASHBOARD_TOKEN.
+
+    With no token configured the decision falls back to the bind interface: a
+    loopback bind is trusted, anything else fails closed, because an unauthenticated
+    non-loopback listener hands out generated documents to whoever reaches the port.
+    The comparison is constant time so a wrong token cannot be narrowed down by
+    timing the response.
+    """
     if not DASHBOARD_TOKEN:
-        return True
-    return bool(supplied) and supplied == DASHBOARD_TOKEN
+        return BIND_IS_LOOPBACK
+    if not supplied:
+        return False
+    return secrets.compare_digest(supplied, DASHBOARD_TOKEN)
+
+
+def _auth_error_detail() -> str:
+    """Explain a rejected request without leaking whether a token is configured."""
+    if not DASHBOARD_TOKEN:
+        return (
+            f"This service is bound to {BIND_HOST}, which is not loopback, so "
+            "SPEC_WRITER_DASHBOARD_TOKEN must be set and supplied by clients"
+        )
+    return "Invalid or missing dashboard token"
+
+
+def _require_token(supplied: Optional[str]) -> None:
+    """Guard an HTTP endpoint that reads or writes task/workflow state."""
+    if not _token_ok(supplied):
+        raise HTTPException(status_code=401, detail=_auth_error_detail())
+
+
+def _websocket_token(websocket: WebSocket) -> Optional[str]:
+    """
+    Read the dashboard token from a handshake.
+
+    Preferred form is the subprotocol `dashboard-token.<token>`, which keeps the
+    secret out of the request line the access log records. `?token=...` stays
+    supported for curl and other non-browser clients.
+    """
+    for requested in websocket.scope.get("subprotocols") or []:
+        if isinstance(requested, str) and requested.startswith(TOKEN_SUBPROTOCOL_PREFIX):
+            return requested[len(TOKEN_SUBPROTOCOL_PREFIX):]
+    return websocket.query_params.get("token")
 
 
 def _origin_allowed(origin: Optional[str]) -> bool:
@@ -239,6 +360,14 @@ async def lifespan(app: FastAPI):
     """Bind the event bus to the serving loop and hook the task store."""
     global _listener_registered
 
+    if not BIND_IS_LOOPBACK and not DASHBOARD_TOKEN:
+        logger.warning(
+            "SPEC_WRITER_HOST=%s is not loopback and SPEC_WRITER_DASHBOARD_TOKEN is "
+            "not set: /tasks, /events and /ws will reject every request. Set a token "
+            "on the server and on its clients (step7 reads the same variable).",
+            BIND_HOST,
+        )
+
     bus.bind_loop(asyncio.get_running_loop())
     if not _listener_registered:
         register_listener(_publish_task_event)
@@ -253,6 +382,33 @@ app = FastAPI(
     version=SERVICE_VERSION,
     lifespan=lifespan,
 )
+
+
+@app.middleware("http")
+async def reject_oversized_event_body(request: Request, call_next):
+    """
+    Reject an oversized POST /events body before it is read and deserialized.
+
+    The per field limits inside the handler run after pydantic has parsed the whole
+    payload, so without this guard a multi-megabyte body is fully allocated before
+    the 413 comes back.
+    """
+    if request.method == "POST" and request.url.path == "/events":
+        declared = request.headers.get("content-length")
+        try:
+            size = int(declared) if declared is not None else 0
+        except ValueError:
+            size = 0
+        if size > EVENT_BODY_MAX_BYTES:
+            return JSONResponse(
+                status_code=413,
+                content={
+                    "detail": (
+                        f"event body must be at most {EVENT_BODY_MAX_BYTES} bytes"
+                    )
+                },
+            )
+    return await call_next(request)
 
 
 # Request/Response models
@@ -317,10 +473,12 @@ class WorkflowEventRequest(BaseModel):
     event_type: str = Field(
         ...,
         description="Event name, for example stage_advance or approval_requested",
+        max_length=EVENT_FIELD_HARD_MAX_CHARS,
     )
     stage: Optional[str] = Field(
         default=None,
         description="AI-DLC stage the event belongs to",
+        max_length=EVENT_FIELD_HARD_MAX_CHARS,
     )
     detail: Optional[Dict[str, Any]] = Field(
         default=None,
@@ -365,13 +523,21 @@ def _run_generation_in_background(task_id: str, doc_type: str, context: str) -> 
 # API Endpoints
 
 @app.post("/tasks", response_model=TaskResponse)
-async def dispatch_task(request: TaskRequest) -> TaskResponse:
+async def dispatch_task(
+    request: TaskRequest,
+    x_dashboard_token: Optional[str] = Header(default=None),
+) -> TaskResponse:
     """
     Dispatch a spec generation task.
 
     Creates the task, starts async generation in the background, and returns
     immediately with the task_id and status='dispatched'.
+
+    Authenticated like every other state endpoint: dispatching spends Bedrock
+    tokens, so it must not be open on a non-loopback bind.
     """
+    _require_token(x_dashboard_token)
+
     task_id = request.task_id or str(uuid.uuid4())
 
     # Normalize doc_type (accept both step7 naming and internal naming)
@@ -405,7 +571,9 @@ async def dispatch_task(request: TaskRequest) -> TaskResponse:
 
 
 @app.get("/tasks", response_model=TaskListResponse)
-async def list_all_tasks() -> TaskListResponse:
+async def list_all_tasks(
+    x_dashboard_token: Optional[str] = Header(default=None),
+) -> TaskListResponse:
     """
     List every known task as a dashboard-safe summary.
 
@@ -415,6 +583,8 @@ async def list_all_tasks() -> TaskListResponse:
     list_tasks() reads tasks/*.json from disk, so it runs in a worker thread and
     never blocks the event loop.
     """
+    _require_token(x_dashboard_token)
+
     tasks = await asyncio.to_thread(list_tasks)
     return TaskListResponse(
         tasks=[TaskSummary(**public_view(task)) for task in tasks],
@@ -422,13 +592,22 @@ async def list_all_tasks() -> TaskListResponse:
 
 
 @app.get("/tasks/{task_id}", response_model=TaskStatusResponse)
-async def get_task_status(task_id: str) -> TaskStatusResponse:
+async def get_task_status(
+    task_id: str,
+    x_dashboard_token: Optional[str] = Header(default=None),
+) -> TaskStatusResponse:
     """
     Get the status and result of a spec generation task.
 
     Returns the current status. If completed, includes the generated document.
     If failed, includes the error message.
+
+    This endpoint returns the whole generated document, so it is behind the same
+    token as the dashboard stream: gating only /ws would protect the previews while
+    leaving the documents themselves open.
     """
+    _require_token(x_dashboard_token)
+
     task = get_task(task_id)
     if task is None:
         raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
@@ -470,8 +649,7 @@ async def publish_workflow_event(
     detail) because the event is retained in the workflow snapshot and in up to
     HISTORY_LIMIT bus envelopes that every dashboard client replays.
     """
-    if not _token_ok(x_dashboard_token):
-        raise HTTPException(status_code=401, detail="Invalid or missing dashboard token")
+    _require_token(x_dashboard_token)
 
     event_type = (request.event_type or "").strip()
     if not event_type:
@@ -500,7 +678,7 @@ async def publish_workflow_event(
                 detail=f"detail must serialize to at most {EVENT_DETAIL_MAX_CHARS} characters",
             )
 
-    _record_workflow_event(event_type, stage, request.detail, request.source)
+    outcome = _record_workflow_event(event_type, stage, request.detail, request.source)
 
     event = bus.publish(
         "workflow_event",
@@ -509,6 +687,10 @@ async def publish_workflow_event(
             "stage": stage,
             "detail": request.detail,
             "source": request.source,
+            # The bus history is shared by every session, so each envelope says
+            # which run it came from and whether it applied to the active timeline.
+            "session_id": outcome["session_id"],
+            "foreign_session": outcome["foreign"],
         },
     )
 
@@ -534,7 +716,16 @@ async def _build_snapshot() -> Dict[str, Any]:
             "workflow": _workflow_snapshot(),
             "events": events,
             "last_seq": events[-1]["seq"] if events else 0,
-            "server": {"service": SERVICE_NAME, "version": SERVICE_VERSION},
+            "server": {
+                "service": SERVICE_NAME,
+                "version": SERVICE_VERSION,
+                # Identity of the serving process. `seq` restarts with the process,
+                # so a client that de-duplicates by seq must forget what it has seen
+                # when this value changes, otherwise every live event after a restart
+                # looks like a duplicate.
+                "boot_id": BOOT_ID,
+                "started_at": STARTED_AT,
+            },
         },
     }
 
@@ -548,18 +739,30 @@ async def dashboard_stream(websocket: WebSocket) -> None:
     A client may send the text 'ping' at any time and gets a 'pong' event back.
 
     The handshake is checked before accept(): a browser Origin must be loopback
-    or allow-listed, and when SPEC_WRITER_DASHBOARD_TOKEN is set the query
-    parameter ?token=... must match. Otherwise the snapshot (document previews
-    plus replayed conversation events) would be readable cross-origin.
+    or allow-listed, and the token must match whenever one is required (a
+    configured SPEC_WRITER_DASHBOARD_TOKEN, or any non-loopback bind). Otherwise
+    the snapshot (document previews plus replayed conversation events) would be
+    readable cross-origin.
     """
     if not _origin_allowed(websocket.headers.get("origin")):
         await websocket.close(code=1008, reason="Origin not allowed")
         return
-    if not _token_ok(websocket.query_params.get("token")):
-        await websocket.close(code=1008, reason="Invalid or missing dashboard token")
+    if not _token_ok(_websocket_token(websocket)):
+        await websocket.close(code=1008, reason=_auth_error_detail())
         return
 
-    await websocket.accept()
+    # Echo the token subprotocol back, otherwise a browser that requested one
+    # closes the connection itself.
+    selected_subprotocol = next(
+        (
+            requested
+            for requested in (websocket.scope.get("subprotocols") or [])
+            if isinstance(requested, str)
+            and requested.startswith(TOKEN_SUBPROTOCOL_PREFIX)
+        ),
+        None,
+    )
+    await websocket.accept(subprotocol=selected_subprotocol)
     queue = bus.subscribe()
 
     receiver: Optional[asyncio.Task] = None
@@ -644,10 +847,12 @@ if __name__ == "__main__":
     import uvicorn
 
     # Loopback by default: the dashboard stream exposes document previews and
-    # conversation events over plain HTTP. Set SPEC_WRITER_HOST=0.0.0.0 (plus a
-    # token) when the service has to be reachable from another host or container.
+    # conversation events over plain HTTP. Set SPEC_WRITER_HOST=0.0.0.0 when the
+    # service has to be reachable from another host or container; a non-loopback
+    # bind requires SPEC_WRITER_DASHBOARD_TOKEN, otherwise every authenticated
+    # endpoint fails closed.
     uvicorn.run(
         app,
-        host=os.environ.get("SPEC_WRITER_HOST") or "127.0.0.1",
+        host=BIND_HOST,
         port=int(os.environ.get("SPEC_WRITER_PORT") or 8080),
     )

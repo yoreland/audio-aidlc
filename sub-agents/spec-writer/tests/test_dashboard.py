@@ -59,7 +59,21 @@ def test_ws_sends_snapshot_first(client):
     assert data["tasks"] == []
     assert data["events"] == []
     assert data["workflow"]["current_stage"] is None
-    assert data["server"] == {"service": "spec-writer", "version": "1.0.0"}
+    assert data["server"]["service"] == "spec-writer"
+    assert data["server"]["version"] == "1.0.0"
+
+
+def test_snapshot_identifies_the_serving_process(client, main_module):
+    """
+    The client de-duplicates by seq, and seq restarts with the process, so the
+    snapshot has to say which process it came from.
+    """
+    with client.websocket_connect("/ws") as ws:
+        server = ws.receive_json()["data"]["server"]
+
+    assert server["boot_id"] == main_module.BOOT_ID
+    assert server["boot_id"]
+    assert server["started_at"] == main_module.STARTED_AT
 
 
 def test_task_lifecycle_streams_to_websocket(client, main_module, monkeypatch):
@@ -157,6 +171,8 @@ def test_workflow_event_is_broadcast(client):
         "stage": "requirements_analysis",
         "detail": {"progress": 0.5},
         "source": "nova-sonic",
+        "session_id": None,
+        "foreign_session": False,
     }
 
     # The workflow snapshot now reflects the stage for later connections
@@ -359,7 +375,11 @@ def test_session_start_resets_the_workflow_snapshot(client):
     assert workflow["counters"] == {"session_start": 1}
 
 
-def test_new_session_id_resets_even_without_session_start(client):
+def test_overlapping_session_is_tagged_not_allowed_to_reset(client):
+    """
+    Two orchestrator runs at once must not blank each other's timeline. The second
+    session is counted and named in the snapshot while the first one stays active.
+    """
     client.post(
         "/events",
         json={
@@ -368,6 +388,51 @@ def test_new_session_id_resets_even_without_session_start(client):
             "detail": {"session_id": "run-a"},
         },
     )
+
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+        foreign = client.post(
+            "/events",
+            json={"event_type": "user_input", "detail": {"session_id": "run-b"}},
+        )
+        assert foreign.status_code == 200
+        message = ws.receive_json()
+
+    # The event is still broadcast, tagged with the session it came from, because
+    # the bus history is shared and a mixed log would otherwise be unreadable.
+    assert message["data"]["session_id"] == "run-b"
+    assert message["data"]["foreign_session"] is True
+
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+
+    assert workflow["session_id"] == "run-a"
+    assert workflow["current_stage"] == "user_stories"
+    assert workflow["event_count"] == 1
+    assert workflow["foreign_event_count"] == 1
+    assert workflow["foreign_sessions"] == ["run-b"]
+
+
+def test_idle_session_is_taken_over_without_session_start(client, main_module):
+    """
+    When the session_start POST is lost, a new session id still takes over once the
+    previous one has gone quiet for SESSION_TAKEOVER_IDLE_SECONDS.
+    """
+    client.post(
+        "/events",
+        json={
+            "event_type": "stage_advance",
+            "stage": "user_stories",
+            "detail": {"session_id": "run-a"},
+        },
+    )
+
+    with main_module._workflow_lock:
+        main_module._workflow_state["updated_at"] = (
+            time.time() - main_module.SESSION_TAKEOVER_IDLE_SECONDS - 1
+        )
+
     client.post(
         "/events",
         json={"event_type": "user_input", "detail": {"session_id": "run-b"}},
@@ -379,6 +444,7 @@ def test_new_session_id_resets_even_without_session_start(client):
     assert workflow["session_id"] == "run-b"
     assert workflow["current_stage"] is None
     assert workflow["event_count"] == 1
+    assert workflow["foreign_event_count"] == 0
 
 
 def test_counters_keyspace_is_capped(client, main_module):
@@ -464,6 +530,113 @@ def test_dashboard_token_is_enforced_when_configured(client, main_module, monkey
 
     with client.websocket_connect("/ws?token=s3cret") as ws:
         assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_token_also_guards_the_document_endpoints(client, main_module, monkeypatch):
+    """
+    The token must cover the endpoints that return documents, not only the two the
+    dashboard added: gating /ws while GET /tasks/{id} answers everyone would protect
+    the previews and leave the documents open.
+    """
+    monkeypatch.setattr(main_module, "generate_spec", _fake_generate_spec)
+
+    created = client.post(
+        "/tasks", json={"doc_type": "requirements", "context": "guard me"}
+    )
+    task_id = created.json()["task_id"]
+    _wait_for_status(client, task_id, {"completed"})
+
+    monkeypatch.setattr(main_module, "DASHBOARD_TOKEN", "s3cret")
+    header = {"X-Dashboard-Token": "s3cret"}
+
+    assert client.get("/tasks").status_code == 401
+    assert client.get(f"/tasks/{task_id}").status_code == 401
+    assert client.post(
+        "/tasks", json={"doc_type": "requirements", "context": "no token"}
+    ).status_code == 401
+
+    assert client.get("/tasks", headers=header).status_code == 200
+    full = client.get(f"/tasks/{task_id}", headers=header)
+    assert full.status_code == 200
+    assert full.json()["result"] == FAKE_DOC
+    assert client.post(
+        "/tasks", json={"doc_type": "requirements", "context": "with token"}, headers=header
+    ).status_code == 200
+
+    # /health stays open so container health checks keep working
+    assert client.get("/health").status_code == 200
+    assert client.get("/dashboard/").status_code == 200
+
+
+def test_websocket_token_can_travel_in_a_subprotocol(client, main_module, monkeypatch):
+    """
+    A query string token is written verbatim into the uvicorn access log, so the
+    browser sends it as a subprotocol instead. The server must accept it and echo
+    the selected subprotocol back.
+    """
+    monkeypatch.setattr(main_module, "DASHBOARD_TOKEN", "s3cret")
+
+    with client.websocket_connect(
+        "/ws", subprotocols=["dashboard-token.s3cret"]
+    ) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+        assert ws.accepted_subprotocol == "dashboard-token.s3cret"
+
+
+def test_non_loopback_bind_without_a_token_fails_closed(client, main_module, monkeypatch):
+    """
+    A missing Origin header means "not a browser" and is accepted, which is only
+    safe on loopback. With a non-loopback bind and no token configured, every state
+    endpoint must refuse instead of serving documents to the whole network.
+    """
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setattr(main_module, "DASHBOARD_TOKEN", "")
+    monkeypatch.setattr(main_module, "BIND_IS_LOOPBACK", False)
+    monkeypatch.setattr(main_module, "BIND_HOST", "0.0.0.0")
+
+    for response in (
+        client.get("/tasks"),
+        client.get("/tasks/whatever"),
+        client.post("/tasks", json={"doc_type": "requirements", "context": "ctx"}),
+        client.post("/events", json={"event_type": "stage_advance"}),
+    ):
+        assert response.status_code == 401
+        assert "SPEC_WRITER_DASHBOARD_TOKEN" in response.json()["detail"]
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+
+
+def test_loopback_bind_needs_no_token(client, main_module):
+    """The default localhost flow must keep working with no configuration."""
+    assert main_module.BIND_IS_LOOPBACK is True
+    assert main_module.DASHBOARD_TOKEN == ""
+    assert client.get("/tasks").status_code == 200
+    assert client.post("/events", json={"event_type": "session_start"}).status_code == 200
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_oversized_event_body_is_rejected_before_parsing(client, main_module):
+    """
+    The per field limits run after pydantic parsed the body. A body over the byte
+    limit must be refused up front, which is observable because a payload that is
+    not even valid JSON comes back as 413 rather than 422.
+    """
+    body = b"x" * (main_module.EVENT_BODY_MAX_BYTES + 1)
+    response = client.post(
+        "/events", content=body, headers={"Content-Type": "application/json"}
+    )
+    assert response.status_code == 413
+    assert str(main_module.EVENT_BODY_MAX_BYTES) in response.json()["detail"]
+    assert main_module._workflow_snapshot()["event_count"] == 0
+
+    # A huge event_type inside a legal-sized body is rejected by validation
+    hard_max = main_module.EVENT_FIELD_HARD_MAX_CHARS
+    too_long = client.post("/events", json={"event_type": "e" * (hard_max + 1)})
+    assert too_long.status_code == 422
 
 
 def test_subscriber_is_released_on_disconnect(client, spec_app):
@@ -557,6 +730,135 @@ def test_task_list_merges_tasks_from_disk(client, task_store_module):
     assert [task["task_id"] for task in snapshot_tasks] == ["from-disk-001"]
 
 
+def test_list_tasks_reads_disk_without_holding_the_lock(task_store_module, monkeypatch):
+    """
+    The generation worker calls update_task() under task_store._lock, so the disk
+    scan must not hold it. Reverting to a scan inside the lock fails here.
+    """
+    import json
+
+    for index in range(3):
+        path = os.path.join(task_store_module.TASKS_DIR, f"disk-{index}.json")
+        with open(path, "w", encoding="utf-8") as handle:
+            json.dump(
+                {
+                    "task_id": f"disk-{index}",
+                    "doc_type": "app_design",
+                    "context": "ctx",
+                    "status": "completed",
+                    "result": "# Design",
+                    "created_at": float(index),
+                    "updated_at": float(index),
+                    "completed_at": float(index),
+                },
+                handle,
+            )
+
+    lock_was_free = []
+    real_load = task_store_module._load_task_file
+
+    def probing_load(file_name):
+        acquired = task_store_module._lock.acquire(blocking=False)
+        lock_was_free.append(acquired)
+        if acquired:
+            task_store_module._lock.release()
+        return real_load(file_name)
+
+    monkeypatch.setattr(task_store_module, "_load_task_file", probing_load)
+
+    tasks = task_store_module.list_tasks()
+    assert [task["task_id"] for task in tasks] == ["disk-0", "disk-1", "disk-2"]
+    assert lock_was_free and all(lock_was_free)
+
+
+def test_task_scan_runs_off_the_event_loop(client, main_module, monkeypatch):
+    """
+    GET /tasks and the /ws snapshot must hand the blocking scan to a thread. Inside
+    asyncio.to_thread there is no running loop, so a direct call is detectable.
+    """
+    import asyncio
+
+    observed = []
+    real_list_tasks = main_module.list_tasks
+
+    def probe():
+        try:
+            asyncio.get_running_loop()
+            observed.append("on_loop")
+        except RuntimeError:
+            observed.append("in_thread")
+        return real_list_tasks()
+
+    monkeypatch.setattr(main_module, "list_tasks", probe)
+
+    assert client.get("/tasks").status_code == 200
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+    assert observed == ["in_thread", "in_thread"]
+
+
+def test_unchanged_task_files_are_parsed_once(task_store_module):
+    """
+    Every dashboard connect scans tasks/, so unchanged files must come from the
+    mtime keyed cache instead of being re-read and re-parsed per connection.
+    """
+    import json
+
+    path = os.path.join(task_store_module.TASKS_DIR, "cached-001.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(
+            {
+                "task_id": "cached-001",
+                "doc_type": "user_stories",
+                "context": "ctx",
+                "status": "completed",
+                "result": "# Stories",
+                "created_at": 1.0,
+                "updated_at": 1.0,
+                "completed_at": 1.0,
+            },
+            handle,
+        )
+
+    parses = []
+    real_load = json.load
+
+    def counting_load(handle, **kwargs):
+        parses.append(1)
+        return real_load(handle, **kwargs)
+
+    original = task_store_module.json.load
+    task_store_module.json.load = counting_load
+    try:
+        first = task_store_module.list_tasks()
+        second = task_store_module.list_tasks()
+    finally:
+        task_store_module.json.load = original
+
+    assert [task["task_id"] for task in first] == ["cached-001"]
+    assert [task["task_id"] for task in second] == ["cached-001"]
+    assert len(parses) == 1
+
+    # A rewritten file invalidates the cache entry
+    time.sleep(0.01)
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(
+            {
+                "task_id": "cached-001",
+                "doc_type": "user_stories",
+                "context": "ctx",
+                "status": "failed",
+                "error": "boom",
+                "created_at": 1.0,
+                "updated_at": 2.0,
+            },
+            handle,
+        )
+    refreshed = task_store_module.list_tasks()
+    assert refreshed[0]["status"] == "failed"
+
+
 def test_dropped_events_are_reported_as_a_gap(spec_app, monkeypatch):
     """Backpressure must tell the client instead of silently losing events."""
     import threading
@@ -600,15 +902,24 @@ def test_dashboard_client_logic():
 
     Guards the client side behaviour that has no other coverage: snapshot
     de-duplication by seq, the monotonic event counter, merging tasks by
-    updated_at on reconnect, stage advance semantics, the stream_gap notice and
-    HTML escaping. Skipped when node is not installed.
+    updated_at on reconnect, stage advance semantics, the stream_gap notice, the
+    reconnect refetch, the seq reset after a server restart and HTML escaping.
+
+    Fails when node is missing instead of skipping, so a green suite always means
+    the client side was verified. Export SPEC_WRITER_ALLOW_MISSING_NODE=1 to opt
+    out deliberately.
     """
     import shutil
     import subprocess
 
     node = shutil.which("node")
     if node is None:
-        pytest.skip("node is not installed")
+        if os.environ.get("SPEC_WRITER_ALLOW_MISSING_NODE") == "1":
+            pytest.skip("node is not installed and SPEC_WRITER_ALLOW_MISSING_NODE=1")
+        pytest.fail(
+            "node is required to verify dashboard/app.js. Install node, or set "
+            "SPEC_WRITER_ALLOW_MISSING_NODE=1 to leave the client side unverified."
+        )
 
     harness = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard_client_harness.mjs")
     completed = subprocess.run(
