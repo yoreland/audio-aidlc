@@ -2,7 +2,7 @@
   "id": "FEAT-002",
   "type": "feat",
   "description": "Create demo/src/step7-async-aidlc.ts that modifies the step6 pattern to dispatch spec generation asynchronously via HTTP to the sub-agent, proving the Nova Sonic audio stream is not blocked. Tool calls (generate_requirements_spec, generate_user_stories_spec, generate_application_design_spec) return immediately with {status: 'dispatched', task_id: 'xxx'} and Nova Sonic continues the conversation. A new tool 'check_task_status' allows polling for results. Also add a new tool 'get_task_result' to retrieve completed documents.",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "Create demo/src/step7-async-aidlc.ts by copying the structure of step6-hybrid-aidlc.ts but with the following key modifications:",
     "Replace the synchronous callClaude() function with an async dispatchToSubAgent(docType, context) function that makes HTTP POST to http://localhost:8080/tasks with {doc_type, context, task_id: uuid}. It returns immediately with the task_id.",
@@ -32,5 +32,5 @@
     "Run: grep '\"step7\"' demo/package.json to confirm script entry"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "File created successfully at 1761 lines. TypeScript compilation (npx tsc --noEmit) passes with zero errors after npm install. All synchronous Claude code removed. dispatchToSubAgent() uses native Node.js fetch() for HTTP POST to localhost:8080/tasks. checkTaskStatus() uses GET to localhost:8080/tasks/{task_id}. 11 tool definitions total (9 original + check_task_status + get_task_result). SYSTEM_PROMPT updated with async workflow instructions. dispatchedTasks Map tracks all dispatched tasks for validation summary. step7 script added to package.json."
 }
