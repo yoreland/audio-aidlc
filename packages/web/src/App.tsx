@@ -4,7 +4,7 @@ import { PushToTalkButton } from "./components/PushToTalkButton.js";
 import { MeetingDisplay } from "./components/MeetingDisplay.js";
 import { TranscriptPanel } from "./components/TranscriptPanel.js";
 import { ConnectionStatus } from "./components/ConnectionStatus.js";
-import { useState, useCallback } from "react";
+import { useState, useCallback, useRef } from "react";
 
 export default function App() {
   const {
@@ -17,17 +17,21 @@ export default function App() {
     sendApprovalResponse,
     startSession,
     endSession,
+    reconnect,
   } = useWebSocket();
   const [textInput, setTextInput] = useState("");
-  const [activeSpeaker, setActiveSpeaker] = useState<string | null>(null);
+  // Use a ref for activeSpeaker so the audio callback always sees the current value
+  // without waiting for a React re-render cycle.
+  const activeSpeakerRef = useRef<string | null>(null);
 
   const handleAudioChunk = useCallback(
     (base64Chunk: string) => {
-      if (activeSpeaker) {
-        sendAudioData(activeSpeaker, base64Chunk);
+      const speaker = activeSpeakerRef.current;
+      if (speaker) {
+        sendAudioData(speaker, base64Chunk);
       }
     },
-    [activeSpeaker, sendAudioData]
+    [sendAudioData]
   );
 
   const { startRecording, stopRecording } = useAudioRecorder({
@@ -36,7 +40,9 @@ export default function App() {
 
   const handleRecordingStart = useCallback(
     (speaker: string) => {
-      setActiveSpeaker(speaker);
+      // Update ref synchronously before starting recording so audio frames
+      // are never dropped due to async React state updates.
+      activeSpeakerRef.current = speaker;
       startRecording();
     },
     [startRecording]
@@ -44,7 +50,7 @@ export default function App() {
 
   const handleRecordingStop = useCallback(() => {
     stopRecording();
-    setActiveSpeaker(null);
+    activeSpeakerRef.current = null;
   }, [stopRecording]);
 
   const handleSendText = (speaker: string) => {
@@ -59,7 +65,7 @@ export default function App() {
       {/* Header */}
       <header className="border-b border-gray-700 px-6 py-4 flex items-center justify-between">
         <h1 className="text-xl font-bold">Audio AI-DLC</h1>
-        <ConnectionStatus state={connectionState} />
+        <ConnectionStatus state={connectionState} onReconnect={reconnect} />
       </header>
 
       {/* Approval Dialog */}

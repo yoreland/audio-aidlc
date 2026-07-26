@@ -3,9 +3,10 @@ import type { ConnectionState } from "../hooks/useWebSocket.js";
 
 interface ConnectionStatusProps {
   state: ConnectionState;
+  onReconnect?: () => void;
 }
 
-export function ConnectionStatus({ state }: ConnectionStatusProps) {
+export function ConnectionStatus({ state, onReconnect }: ConnectionStatusProps) {
   const config: Record<ConnectionState, { icon: React.ReactNode; label: string; color: string }> = {
     connected: {
       icon: <Wifi className="w-4 h-4" />,
@@ -27,6 +28,11 @@ export function ConnectionStatus({ state }: ConnectionStatusProps) {
       label: "Error",
       color: "text-red-400",
     },
+    failed: {
+      icon: <WifiOff className="w-4 h-4" />,
+      label: "Connection Failed",
+      color: "text-red-400",
+    },
   };
 
   const { icon, label, color } = config[state];
@@ -35,6 +41,15 @@ export function ConnectionStatus({ state }: ConnectionStatusProps) {
     <div className={`flex items-center gap-1.5 text-sm ${color}`} data-testid="connection-status">
       {icon}
       <span>{label}</span>
+      {state === "failed" && onReconnect && (
+        <button
+          onClick={onReconnect}
+          className="ml-2 px-2 py-0.5 bg-blue-600 hover:bg-blue-700 text-white text-xs rounded transition-colors"
+          data-testid="reconnect-button"
+        >
+          Reconnect
+        </button>
+      )}
     </div>
   );
 }

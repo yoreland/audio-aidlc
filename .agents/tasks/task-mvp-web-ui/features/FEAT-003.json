@@ -1,0 +1,29 @@
+{
+  "id": "FEAT-003",
+  "type": "fix",
+  "description": "Address 4 v2 review issues: stale activeSpeaker ref, approval timeout, dual-path request_approval, silent reconnection exhaustion",
+  "status": "in_progress",
+  "steps": [
+    "Fix 1: Use useRef for activeSpeaker in App.tsx so the audio callback always sees the current speaker",
+    "Fix 2: Add 60-second server-side timeout in ws-handler that auto-rejects pending approval and notifies client",
+    "Fix 3: Add skipApproval flag parameter to executeTool for request_approval so the auto-approve is clearly guarded for test/non-WS paths",
+    "Fix 4: Add 'failed' connection state variant and manual reconnect button when max retries are exhausted"
+  ],
+  "acceptance_criteria": [
+    "activeSpeaker is tracked via useRef and updated synchronously before startRecording is called",
+    "Server auto-rejects approval after 60 seconds if client does not respond and sends an error/notification to the client",
+    "executeTool request_approval branch is clearly documented/guarded as fallback for non-WebSocket code paths",
+    "useWebSocket exposes a 'failed' connection state after max retries are exhausted",
+    "ConnectionStatus component renders a 'failed' state with a manual reconnect button",
+    "npm run build passes",
+    "npm test passes",
+    "npm run lint passes"
+  ],
+  "verification": [
+    "npm run build",
+    "npm test",
+    "npm run lint"
+  ],
+  "blocked_reason": null,
+  "findings": null
+}

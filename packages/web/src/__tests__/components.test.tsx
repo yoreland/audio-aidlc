@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import { ConnectionStatus } from "../components/ConnectionStatus.js";
 import { PushToTalkButton } from "../components/PushToTalkButton.js";
@@ -24,6 +24,22 @@ describe("ConnectionStatus", () => {
   it("renders error state", () => {
     render(<ConnectionStatus state="error" />);
     expect(screen.getByText("Error")).toBeInTheDocument();
+  });
+
+  it("renders failed state with reconnect button", () => {
+    const onReconnect = vi.fn();
+    render(<ConnectionStatus state="failed" onReconnect={onReconnect} />);
+    expect(screen.getByText("Connection Failed")).toBeInTheDocument();
+    const button = screen.getByTestId("reconnect-button");
+    expect(button).toBeInTheDocument();
+    button.click();
+    expect(onReconnect).toHaveBeenCalledTimes(1);
+  });
+
+  it("renders failed state without button when onReconnect is not provided", () => {
+    render(<ConnectionStatus state="failed" />);
+    expect(screen.getByText("Connection Failed")).toBeInTheDocument();
+    expect(screen.queryByTestId("reconnect-button")).not.toBeInTheDocument();
   });
 });
 

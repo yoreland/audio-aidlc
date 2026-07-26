@@ -106,7 +106,10 @@ export function handleConnection(ws: WebSocket): void {
     stage: string;
     toolUseId: string;
     resolve: (approved: boolean) => void;
+    timeoutId: ReturnType<typeof setTimeout>;
   } | null = null;
+
+  const APPROVAL_TIMEOUT_MS = 60_000; // 60 seconds
 
   function handleMessage(data: Buffer | string): void {
     let msg: ClientMessage;
@@ -165,7 +168,24 @@ export function handleConnection(ws: WebSocket): void {
             pendingApproval = {
               stage,
               toolUseId: data.toolUseId,
+              timeoutId: setTimeout(() => {
+                // Auto-reject if client does not respond within the timeout
+                if (pendingApproval && pendingApproval.toolUseId === data.toolUseId) {
+                  console.warn(`[WS] Approval timeout for stage "${stage}" - auto-rejecting`);
+                  send(ws, {
+                    type: "error",
+                    message: `Approval for "${stage}" timed out after ${APPROVAL_TIMEOUT_MS / 1000}s - auto-rejected`,
+                    code: "APPROVAL_TIMEOUT",
+                  });
+                  pendingApproval.resolve(false);
+                }
+              }, APPROVAL_TIMEOUT_MS),
               resolve: (approved: boolean) => {
+                // Clear the timeout since we received a response
+                if (pendingApproval) {
+                  clearTimeout(pendingApproval.timeoutId);
+                }
+
                 // Execute the tool with the approval result
                 const result = executeApproval(stage, summary, approved, workflowState);
 
@@ -283,6 +303,7 @@ export function handleConnection(ws: WebSocket): void {
     }
     // Clean up pending approval if client disconnects
     if (pendingApproval) {
+      clearTimeout(pendingApproval.timeoutId);
       pendingApproval = null;
     }
   });

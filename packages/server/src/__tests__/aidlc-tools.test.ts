@@ -154,7 +154,7 @@ describe("aidlc-tools", () => {
   });
 
   describe("request_approval", () => {
-    it("should auto-approve", () => {
+    it("should auto-approve when wsManaged is not set (default/test path)", () => {
       const input = JSON.stringify({
         stage: "requirements_analysis",
         summary: "Requirements complete",
@@ -162,8 +162,20 @@ describe("aidlc-tools", () => {
       const result = JSON.parse(executeTool("request_approval", input, state));
       expect(result.success).toBe(true);
       expect(result.approved).toBe(true);
+      expect(result.approver).toBe("auto_approve_fallback");
       expect(state.approvals).toHaveLength(1);
       expect(state.approvals[0].approved).toBe(true);
+    });
+
+    it("should return error when wsManaged is true", () => {
+      const input = JSON.stringify({
+        stage: "requirements_analysis",
+        summary: "Requirements complete",
+      });
+      const result = JSON.parse(executeTool("request_approval", input, state, { wsManaged: true }));
+      expect(result.success).toBe(false);
+      expect(result.requires_ws_approval).toBe(true);
+      expect(state.approvals).toHaveLength(0);
     });
   });
 

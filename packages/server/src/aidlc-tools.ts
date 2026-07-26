@@ -372,8 +372,20 @@ export function createWorkflowState(): WorkflowState {
 /**
  * Execute a tool call and update workflow state.
  * Returns the tool result as a JSON string.
+ *
+ * Options:
+ * - `wsManaged`: When true, the `request_approval` tool is expected to be
+ *   handled externally via a WebSocket round-trip (see ws-handler.ts).
+ *   If `request_approval` is called with wsManaged=true, this function
+ *   returns a placeholder indicating external handling is required.
+ *   When false (default), auto-approves for test/non-WS code paths.
  */
-export function executeTool(toolName: string, inputContent: string, state: WorkflowState): string {
+export function executeTool(
+  toolName: string,
+  inputContent: string,
+  state: WorkflowState,
+  options?: { wsManaged?: boolean }
+): string {
   let args: Record<string, unknown>;
   try {
     args = JSON.parse(inputContent);
@@ -495,6 +507,20 @@ export function executeTool(toolName: string, inputContent: string, state: Workf
     }
 
     case "request_approval": {
+      // When wsManaged is true, the ws-handler intercepts this tool call before
+      // executeTool runs and handles approval via WebSocket round-trip. If this
+      // branch is reached with wsManaged=true, it means something bypassed the
+      // ws-handler interception - return a marker so the caller knows.
+      if (options?.wsManaged) {
+        return JSON.stringify({
+          success: false,
+          error: "request_approval should be handled via WebSocket round-trip when wsManaged is true",
+          requires_ws_approval: true,
+        });
+      }
+
+      // Fallback auto-approve: used in tests and non-WebSocket code paths
+      // where no human-in-the-loop is available.
       const stage = (args.stage as string) || "unknown";
       const summary = (args.summary as string) || "";
       state.approvals.push({
@@ -506,7 +532,7 @@ export function executeTool(toolName: string, inputContent: string, state: Workf
         success: true,
         approved: true,
         message: `"${stage}" 阶段已获得审批`,
-        approver: "product_manager",
+        approver: "auto_approve_fallback",
         summary,
       });
     }

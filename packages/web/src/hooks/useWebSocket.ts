@@ -5,7 +5,7 @@ import type {
   WorkflowStateSnapshot,
 } from "@audio-aidlc/shared";
 
-export type ConnectionState = "disconnected" | "connecting" | "connected" | "error";
+export type ConnectionState = "disconnected" | "connecting" | "connected" | "error" | "failed";
 
 export interface TranscriptEntry {
   id: string;
@@ -56,7 +56,6 @@ export function useWebSocket() {
     };
 
     ws.onclose = () => {
-      setConnectionState("disconnected");
       wsRef.current = null;
 
       // Clear any existing reconnect timer to prevent races
@@ -67,9 +66,13 @@ export function useWebSocket() {
 
       // Exponential backoff with max retries
       if (reconnectAttemptsRef.current < MAX_RECONNECT_ATTEMPTS) {
+        setConnectionState("disconnected");
         const delay = getReconnectDelay();
         reconnectAttemptsRef.current += 1;
         reconnectTimeoutRef.current = setTimeout(connect, delay);
+      } else {
+        // Max retries exhausted - show failed state with manual reconnect option
+        setConnectionState("failed");
       }
     };
 
@@ -219,6 +222,12 @@ export function useWebSocket() {
     [sendMessage]
   );
 
+  /** Manually reconnect after max retries are exhausted. */
+  const reconnect = useCallback(() => {
+    reconnectAttemptsRef.current = 0;
+    connect();
+  }, [connect]);
+
   useEffect(() => {
     connect();
     return () => {
@@ -240,5 +249,6 @@ export function useWebSocket() {
     sendMessage,
     startSession,
     endSession,
+    reconnect,
   };
 }
