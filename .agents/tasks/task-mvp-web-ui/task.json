@@ -1,0 +1,7 @@
+{
+  "task_id": "task-mvp-web-ui",
+  "task_description": "Build the Audio AI-DLC MVP Web UI (极简版): a full-stack application with React frontend (Push-to-Talk + big screen meeting display) and Node.js WebSocket backend connecting to AWS Nova 2 Sonic bidirectional streaming. Implements the complete AI-DLC Inception Phase workflow with 10 tools. Based on Option A from the progress summary - Pure Nova Sonic approach first to validate product form and UX.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001"],
+  "blocked_reason": null
+}

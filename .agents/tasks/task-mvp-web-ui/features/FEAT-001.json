@@ -1,0 +1,38 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Create monorepo structure with shared types, backend WebSocket server connecting to Nova 2 Sonic, and React frontend with Push-to-Talk UI and big screen meeting display. This is the complete MVP web application.",
+  "status": "in_progress",
+  "steps": [
+    "Step 1: Create root package.json with npm workspaces pointing to packages/server and packages/web. Add root scripts: 'dev' (concurrently runs both), 'build' (builds both), 'test' (tests both), 'lint' (lints both). Add shared devDependencies: typescript, eslint, prettier, vitest.",
+    "Step 2: Create packages/shared/ with shared TypeScript types. Define: (a) WebSocket message protocol types (ClientMessage, ServerMessage with discriminated unions for audio-data, text-input, tool-result, session-control, etc.), (b) AI-DLC workflow types (Stage, ToolCall, WorkflowState, MeetingDocument), (c) Audio configuration constants (sample rates, formats). Reference demo/src/types.ts for Nova Sonic event structures.",
+    "Step 3: Create packages/server/ - Node.js WebSocket backend. package.json with dependencies: ws, @aws-sdk/client-bedrock-runtime, @aws-sdk/credential-providers, @smithy/node-http-handler, uuid, dotenv. tsconfig.json targeting ES2022/NodeNext. src/index.ts as entry point starting HTTP + WebSocket server on port 3001.",
+    "Step 4: In packages/server/src/, create nova-sonic-session.ts - the core session manager. Port the EventQueue pattern from demo/src/step5-full-aidlc-workflow.ts. This class manages a single persistent bidirectional stream to Nova 2 Sonic. Methods: startSession(), sendTextMessage(speaker, text), sendAudioChunk(speaker, base64Audio), sendToolResult(toolUseId, result), endSession(). Emits events: 'textOutput', 'audioOutput', 'toolUse', 'turnEnd', 'error'. Include the silent audio background loop. Use MODEL_ID='amazon.nova-2-sonic-v1:0', REGION='us-east-1'.",
+    "Step 5: In packages/server/src/, create aidlc-tools.ts - AI-DLC tool definitions and executor. Port all 10 tool definitions from demo/src/step5-full-aidlc-workflow.ts (workspace_detection, ask_questions, record_answers, analyze_answers, generate_requirements, generate_user_stories, generate_application_design, advance_stage, request_approval, update_state). Include the system prompt. Create executeTool(toolName, args) function that maintains workflow state and returns results. Emit tool execution events that the WebSocket can forward to the frontend.",
+    "Step 6: In packages/server/src/, create ws-handler.ts - WebSocket connection handler. For each client connection: create a NovaSonicSession, wire up AI-DLC tools, handle incoming WebSocket messages (audio chunks from push-to-talk, text messages, session control), forward Nova Sonic events (text output, audio output, tool calls, workflow state updates) to the client. Support multi-speaker by tagging audio/text with speaker ID (person-a, person-b).",
+    "Step 7: Create packages/web/ - React frontend with Vite. package.json with dependencies: react, react-dom, lucide-react (icons). Vite config with React plugin and WebSocket proxy to backend (port 3001). tsconfig.json for React/DOM. Tailwind CSS v4 for styling.",
+    "Step 8: In packages/web/src/, create the main App component with two-panel layout: (a) Left panel - Control panel with Push-to-Talk buttons for Person A and Person B, connection status indicator, session controls (start/end), text input fallback for debugging. (b) Right panel - Big screen meeting display showing current AI-DLC stage, generated documents (requirements, user stories, design), AI questions pending answers, conversation transcript.",
+    "Step 9: In packages/web/src/hooks/, create useWebSocket.ts hook managing the WebSocket connection lifecycle, message sending/receiving, reconnection logic, and connection state. Create useAudioRecorder.ts hook for browser microphone access via MediaRecorder API, capturing PCM audio and sending chunks over WebSocket when push-to-talk button is held. Create useAudioPlayer.ts hook for playing back AI voice responses by decoding base64 PCM chunks and playing via AudioContext/Web Audio API.",
+    "Step 10: In packages/web/src/components/, create: (a) PushToTalkButton - large button that captures audio while held, shows recording state, labeled per speaker. (b) MeetingDisplay - renders the big screen view with current stage progress bar, generated documents in markdown, pending questions from AI. (c) TranscriptPanel - shows conversation history with speaker labels and timestamps. (d) ConnectionStatus - shows WebSocket connection state.",
+    "Step 11: Add ESLint and Prettier config at root level (.eslintrc.cjs or eslint.config.js with TypeScript + React rules, .prettierrc). Add .env.example documenting required AWS_REGION, AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY (or note that default credential chain is used).",
+    "Step 12: Add unit tests. In packages/server/src/__tests__/, test aidlc-tools.ts (tool execution returns correct results, state transitions work). In packages/web/src/__tests__/, test key components render correctly. Use vitest with jsdom environment for frontend tests."
+  ],
+  "acceptance_criteria": [
+    "npm install from root succeeds and installs all workspace dependencies",
+    "npm run build compiles both packages/server and packages/web without TypeScript errors",
+    "npm test runs and all unit tests pass (aidlc-tools state machine tests, component render tests)",
+    "packages/server starts on port 3001 and accepts WebSocket connections",
+    "packages/web dev server starts and renders the two-panel layout with Push-to-Talk buttons and meeting display",
+    "WebSocket protocol supports: audio-data (base64 PCM chunks), text-input (with speaker tag), session-start, session-end messages from client; text-output, audio-output, tool-use, workflow-state-update, error messages from server",
+    "AI-DLC tool definitions match the 10 tools from demo/src/step5-full-aidlc-workflow.ts",
+    "Frontend displays real-time workflow state (current stage, documents generated, pending questions)"
+  ],
+  "verification": [
+    "Run 'npm install' from /projects/sandbox/audio-aidlc and confirm exit code 0",
+    "Run 'npm run build' from /projects/sandbox/audio-aidlc and confirm exit code 0 (both packages compile)",
+    "Run 'npm test' from /projects/sandbox/audio-aidlc and confirm all tests pass",
+    "Run 'npm run lint' from /projects/sandbox/audio-aidlc and confirm no lint errors"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
