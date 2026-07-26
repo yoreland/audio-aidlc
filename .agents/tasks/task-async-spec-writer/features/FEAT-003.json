@@ -2,7 +2,7 @@
   "id": "FEAT-003",
   "type": "docs",
   "description": "Create integration documentation and a run script that demonstrates the full async flow: starting the sub-agent server, then running step7 to prove the non-blocking architecture works end-to-end.",
-  "status": "pending",
+  "status": "in_progress",
   "steps": [
     "Create sub-agents/spec-writer/start.sh - a shell script that: sets PYENV_VERSION=3.10.20, installs requirements, starts the FastAPI server on port 8080 using uvicorn",
     "Create docs/research/step7-architecture.md documenting: the async dispatch architecture, sequence diagram (text-based), component responsibilities, how to run the demo, expected behavior differences vs step6",
