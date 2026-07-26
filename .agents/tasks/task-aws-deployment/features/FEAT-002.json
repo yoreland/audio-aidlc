@@ -2,7 +2,7 @@
   "id": "FEAT-002",
   "type": "feat",
   "description": "Create AWS CDK infrastructure stack that deploys the application using ECS Fargate with ALB (internal, CloudFront-only access) and CloudFront distribution as the public-facing endpoint. The ALB security group must only allow inbound traffic from CloudFront IP ranges using the AWS managed prefix list.",
-  "status": "pending",
+  "status": "in_progress",
   "steps": [
     "Create infra/ directory at the project root for CDK code",
     "Initialize CDK app in infra/ with TypeScript: create infra/package.json with aws-cdk-lib, constructs, aws-cdk as dependencies, infra/tsconfig.json extending the base tsconfig, infra/cdk.json pointing to bin/app.ts",

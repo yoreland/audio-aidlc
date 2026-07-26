@@ -1,0 +1,798 @@
+{
+  "/AudioAidlcStack": [
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/CloudFrontPrefixListLookup": [
+    {
+      "type": "aws:cdk:warning",
+      "data": "installLatestAwsSdk was not specified, and defaults to true. You probably do not want this. Set the global context flag '@aws-cdk/customresources:installLatestAwsSdkDefault' to false to switch this behavior off project-wide, or set the property explicitly to true if you know you need to call APIs that are not in Lambda's built-in SDK version. [ack: @aws-cdk/custom-resources:installLatestAwsSdkNotSpecified]",
+      "trace": [
+        "Annotations.addMessage (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/annotations.js:1:3506)",
+        "Annotations.addWarningV2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/annotations.js:1:2194)",
+        "new AwsCustomResource2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/custom-resources/lib/aws-custom-resource/aws-custom-resource.js:1:9863)",
+        "new AwsCustomResource2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/prop-injectable.js:1:855)",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:122:30)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "ModuleJob.run (node:internal/modules/esm/module_job:343:25)",
+        "async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)",
+        "async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/AWS679f53fac002430cb0da5b7982bd2287": [
+    {
+      "type": "aws:cdk:is-custom-resource-handler-singleton",
+      "data": true
+    },
+    {
+      "type": "aws:cdk:is-custom-resource-handler-runtime-family",
+      "data": 0
+    }
+  ],
+  "/AudioAidlcStack/Service": [
+    {
+      "type": "aws:cdk:warning",
+      "data": "Enable the 'circuitBreaker' property to trigger a quicker deployment failure if tasks are failing to come start (without this setting deployments may take up to 3 hours to fail). [ack: @aws-cdk/aws-ecs:shouldUseCircuitBreaker]",
+      "trace": [
+        "Annotations.addMessage (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/annotations.js:1:3506)",
+        "Annotations.addWarningV2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/annotations.js:1:2194)",
+        "new BaseService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ecs/lib/base/base-service.js:1:14671)",
+        "new BaseService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/no-box-stack-traces.js:1:345)",
+        "new FargateService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ecs/lib/fargate/fargate-service.js:1:7829)",
+        "new FargateService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/prop-injectable.js:1:855)",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:224:21)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "ModuleJob.run (node:internal/modules/esm/module_job:343:25)",
+        "async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)",
+        "async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)"
+      ]
+    },
+    {
+      "type": "aws:cdk:warning",
+      "data": "minHealthyPercent has not been configured so the default value of 50% is used. The number of running tasks will decrease below the desired count during deployments etc. See https://github.com/aws/aws-cdk/issues/31705 [ack: @aws-cdk/aws-ecs:minHealthyPercent]",
+      "trace": [
+        "Annotations.addMessage (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/annotations.js:1:3506)",
+        "Annotations.addWarningV2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/annotations.js:1:2194)",
+        "new BaseService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ecs/lib/base/base-service.js:1:16295)",
+        "new BaseService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/no-box-stack-traces.js:1:345)",
+        "new FargateService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ecs/lib/fargate/fargate-service.js:1:7829)",
+        "new FargateService2 (/projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/core/lib/prop-injectable.js:1:855)",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:224:21)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "ModuleJob.run (node:internal/modules/esm/module_job:343:25)",
+        "async onImport.tracePromise.__proto__ (node:internal/modules/esm/loader:681:26)",
+        "async asyncRunEntryPointWithESMLoader (node:internal/modules/run_main:117:5)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/CloudFrontDomainName": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CloudFrontDomainName"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:295:5)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/AlbDnsName": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AlbDnsName"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:300:5)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/EcrRepositoryUri": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "EcrRepositoryUri"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:305:5)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/BootstrapVersion": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "BootstrapVersion"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/CheckBootstrapVersion": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CheckBootstrapVersion"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "Vpc8378EB38"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/IGW": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcIGWD7BA715C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/VPCGW": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcVPCGWBF912B6E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Repository/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "Repository22E53BBD"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Repository2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:36:24)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Cluster/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ClusterEB0386A7"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Cluster2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:43:21)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/TaskExecutionRole/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "TaskExecutionRole250D2532"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Role2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:49:27)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/TaskRole/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "TaskRole30FC0FBB"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Role2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:59:22)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/TaskDefinition/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "TaskDefinitionB36D86D9"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new FargateTaskDefinition2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:74:28)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/LogGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "LogGroupF5B46931"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new LogGroup2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:85:22)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/AWS679f53fac002430cb0da5b7982bd2287/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AWS679f53fac002430cb0da5b7982bd22872D164C4C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new AwsCustomResource2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:122:30)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/AlbSecurityGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AlbSecurityGroup86A59E99"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new SecurityGroup2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:166:30)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/AlbSecurityGroup/from {IndirectPeer}:80": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AlbSecurityGroupfromIndirectPeer80C02E7218"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:173:22)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Alb/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "Alb16C2F182"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new ApplicationLoadBalancer2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:180:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/TargetGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "TargetGroup3D7CD9B8"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new ApplicationTargetGroup2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:187:25)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/ServiceSecurityGroup/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ServiceSecurityGroup61DE1A49"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new SecurityGroup2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:208:34)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/ServiceSecurityGroup/from AudioAidlcStackAlbSecurityGroup81554611:3001": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ServiceSecurityGroupfromAudioAidlcStackAlbSecurityGroup81554611300100E7A4CD"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Service/Service": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "ServiceD69D759B"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new FargateService2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:224:21)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/WebSocketOriginRequestPolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "WebSocketOriginRequestPolicy5FA3946C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new OriginRequestPolicy2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:252:35)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Distribution/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "Distribution830FAC52"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Distribution2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:272:26)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    },
+    {
+      "type": "aws:cdk:acknowledged-rules",
+      "data": {
+        "CloudFormation-Validate::W9009": "distributionConfig is deprecated, but still in use for historical reasons"
+      },
+      "trace": [
+        "    ...new Distribution2 in aws-cdk-lib...",
+        "    at new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:272:26)",
+        "    at <anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "    ...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/CDKMetadata/Default": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CDKMetadata"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...App.synth in aws-cdk-lib...",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:15:5)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet1/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet1Subnet5C2D37C4"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet1/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet1RouteTable6C95E38E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet1/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet1RouteTableAssociation97140677"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet1/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet1DefaultRoute3DA9E72A"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:208 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet1/EIP": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet1EIPD7E02669"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet1/NATGateway": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet1NATGateway4D7517AA"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet2/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet2Subnet691E08A3"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet2/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet2RouteTable94F7E489"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet2/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet2RouteTableAssociationDD5762D8"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:268 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PublicSubnet2/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPublicSubnet2DefaultRoute97F91067"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:208 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet1/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet1Subnet536B997A"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet1/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet1RouteTableB2C5B500"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet1/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet1RouteTableAssociation70C59FA6"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet1/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet1DefaultRouteBE02A9ED"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet2/Subnet": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet2Subnet3788AAA1"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet2/RouteTable": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet2RouteTableA678073B"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet2/RouteTableAssociation": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet2RouteTableAssociationA89CAD56"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        ".../projects/sandbox/audio-aidlc/infra/node_modules/aws-cdk-lib/aws-ec2/lib/vpc.js:1:270 in aws-cdk-lib...",
+        "Array.forEach (:)",
+        "...aws-cdk-lib..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Vpc/PrivateSubnet2/DefaultRoute": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "VpcPrivateSubnet2DefaultRoute060D2087"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new Vpc2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:18:17)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/TaskExecutionRole/DefaultPolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "TaskExecutionRoleDefaultPolicyA84DD1B0"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/TaskRole/DefaultPolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "TaskRoleDefaultPolicy07FC53DE"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:63:14)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/CloudFrontPrefixListLookup/Resource/Default": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CloudFrontPrefixListLookupBCD2A0D6"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new AwsCustomResource2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:122:30)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/CloudFrontPrefixListLookup/CustomResourcePolicy/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "CloudFrontPrefixListLookupCustomResourcePolicyDD52934C"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...new AwsCustomResource2 in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:122:30)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ],
+  "/AudioAidlcStack/AWS679f53fac002430cb0da5b7982bd2287/ServiceRole/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AWS679f53fac002430cb0da5b7982bd2287ServiceRoleC1EA0FF2"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...aws-cdk-lib...",
+        "(no user code in 10 frames, use --stack-trace-limit to capture more)"
+      ]
+    }
+  ],
+  "/AudioAidlcStack/Alb/HttpListener/Resource": [
+    {
+      "type": "aws:cdk:logicalId",
+      "data": "AlbHttpListener00C8B33E"
+    },
+    {
+      "type": "aws:cdk:creationStack",
+      "data": [
+        "...WrappedClass.<anonymous> in aws-cdk-lib...",
+        "new AudioAidlcStack (/projects/sandbox/audio-aidlc/infra/lib/audio-aidlc-stack.ts:201:9)",
+        "<anonymous> (/projects/sandbox/audio-aidlc/infra/bin/app.ts:7:1)",
+        "...node internals..."
+      ]
+    }
+  ]
+}
