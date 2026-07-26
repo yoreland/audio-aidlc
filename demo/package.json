@@ -9,6 +9,7 @@
     "step1-cn": "tsx src/step1-chinese-test.ts",
     "step2": "tsx src/step2-multi-turn.ts",
     "step3": "tsx src/step3-multi-role.ts",
+    "step4": "tsx src/step4-aidlc-tool-use.ts",
     "generate-audio": "tsx src/generate-test-audio.ts"
   },
   "dependencies": {

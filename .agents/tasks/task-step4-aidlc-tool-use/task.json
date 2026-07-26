@@ -1,0 +1,7 @@
+{
+  "task_id": "task-step4-aidlc-tool-use",
+  "task_description": "Create step4-aidlc-tool-use.ts script in the demo directory to validate Nova 2 Sonic text input + tool use capability, simulating a simplified AI-DLC Requirements Analysis workflow with Chinese language multi-turn conversation.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001"],
+  "blocked_reason": null
+}
