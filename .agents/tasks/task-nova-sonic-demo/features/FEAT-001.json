@@ -2,7 +2,7 @@
   "id": "FEAT-001",
   "type": "feat",
   "description": "Set up demo project scaffold and implement Step 1: single-turn audio file input with Nova Sonic bidirectional stream, verifying both audio and text output are received.",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "Create demo/package.json with dependencies: @aws-sdk/client-bedrock-runtime (^3.785), @aws-sdk/credential-providers (^3.782), @smithy/node-http-handler (^4.0.4), @smithy/types (^4.1.0), rxjs (^7.8.2), uuid (^11.1.0), dotenv (^16.3.1). Dev deps: typescript, tsx, @types/node, @types/uuid. Scripts: build (tsc), step1 (tsx src/step1-single-turn.ts), step2 (tsx src/step2-multi-turn.ts), step3 (tsx src/step3-multi-role.ts), generate-audio (tsx src/generate-test-audio.ts).",
     "Create demo/tsconfig.json targeting ES2022, module NodeNext, strict mode, outDir dist/.",
@@ -30,5 +30,5 @@
     "Run `cd /projects/sandbox/audio-aidlc/demo && npm run step1` to validate end-to-end Nova Sonic connection with audio+text output"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Successfully verified end-to-end Nova Sonic bidirectional streaming. Key findings: (1) tsx is not available globally but works as a devDependency via npm scripts. (2) With interactive:true audio mode, the model requires silence after the actual audio to trigger end-of-speech detection - without silence, the model only transcribes but does not generate a response. (3) The working pattern is: yield all events from the async generator directly (not via Subject/queue), send audio chunks + 2 seconds of silence, then keep the generator alive (awaiting a promise) until the model responds with END_TURN. (4) The model produces speculative text first, then audio, potentially in multiple segments. (5) Response events use field names like contentId (not contentName), completionId, and additionalModelFields with generationStage. (6) Audio output is 24kHz 16-bit mono PCM. (7) toolConfiguration with empty tools array works fine. (8) Output produced: step1-transcription.txt (assistant text) and step1-audio.raw (assistant audio PCM). Both text AND audio were successfully received."
 }
