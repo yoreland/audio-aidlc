@@ -1,0 +1,29 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Create the AgentCore sub-agent (Python/Strands) at sub-agents/spec-writer/ that serves as an HTTP-based spec generation service. It receives spec generation requests via HTTP POST, uses Strands agent with Claude (us.anthropic.claude-sonnet-4-6 via Bedrock) to generate documents, stores results locally, and exposes status/result query endpoints.",
+  "status": "completed",
+  "steps": [
+    "Create sub-agents/spec-writer/ directory structure using agentcore CLI scaffolding pattern (since agentcore create has issues with temp dirs, manually create the project following the same structure: main.py, agentcore.yaml, requirements.txt)",
+    "Create sub-agents/spec-writer/requirements.txt with dependencies: strands-agents, strands-agents-tools, boto3, uvicorn, fastapi, pydantic",
+    "Create sub-agents/spec-writer/agentcore.yaml configuration file with project name 'specwriter', framework 'Strands', model provider 'Bedrock'",
+    "Create sub-agents/spec-writer/main.py implementing a FastAPI HTTP server with: POST /tasks (accepts spec generation request with doc_type, context, task_id; dispatches async generation; returns immediately with task_id and status='dispatched'), GET /tasks/{task_id} (returns task status and result if complete), GET /health (health check)",
+    "Create sub-agents/spec-writer/agent.py implementing the Strands agent that calls Claude us.anthropic.claude-sonnet-4-6 via Bedrock. Port the CLAUDE_SYSTEM_REQUIREMENTS, CLAUDE_SYSTEM_USER_STORIES, CLAUDE_SYSTEM_APP_DESIGN system prompts from step6-hybrid-aidlc.ts. The agent receives doc_type and context, selects the appropriate system prompt, calls Claude, and returns the generated document.",
+    "Create sub-agents/spec-writer/task_store.py implementing a simple in-memory + file-based task store: stores task status (pending/in_progress/completed/failed), result text, timestamps. Tasks persist to sub-agents/spec-writer/tasks/ directory as JSON files.",
+    "Create sub-agents/spec-writer/README.md with setup and usage instructions"
+  ],
+  "acceptance_criteria": [
+    "sub-agents/spec-writer/ directory exists with main.py, agent.py, task_store.py, requirements.txt, agentcore.yaml",
+    "Running 'cd sub-agents/spec-writer && PYENV_VERSION=3.10.20 python -c \"import main\"' does not error (syntax/import check)",
+    "The FastAPI server defines POST /tasks, GET /tasks/{task_id}, GET /health endpoints",
+    "The agent.py contains the three Claude system prompts ported from step6",
+    "The task_store.py implements create_task, update_task, get_task functions"
+  ],
+  "verification": [
+    "Run: cd sub-agents/spec-writer && PYENV_VERSION=3.10.20 pip install -r requirements.txt",
+    "Run: cd sub-agents/spec-writer && PYENV_VERSION=3.10.20 python -c 'from main import app; print(app.routes)' to verify FastAPI app loads",
+    "Run: cd sub-agents/spec-writer && PYENV_VERSION=3.10.20 python -c 'from agent import generate_spec; print(generate_spec.__doc__)' to verify agent module loads"
+  ],
+  "blocked_reason": null,
+  "findings": "All files created and verified. pip install succeeded with Python 3.10.20. FastAPI app imports correctly and exposes /tasks, /tasks/{task_id}, /health routes. Agent module loads and generate_spec function is importable. Task store passes create/update/get tests. strands-agents 1.50.1 and fastapi 0.140.0 installed."
+}

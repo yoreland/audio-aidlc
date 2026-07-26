@@ -1,0 +1,23 @@
+{
+  "id": "FEAT-003",
+  "type": "docs",
+  "description": "Create integration documentation and a run script that demonstrates the full async flow: starting the sub-agent server, then running step7 to prove the non-blocking architecture works end-to-end.",
+  "status": "completed",
+  "steps": [
+    "Create sub-agents/spec-writer/start.sh - a shell script that: sets PYENV_VERSION=3.10.20, installs requirements, starts the FastAPI server on port 8080 using uvicorn",
+    "Create docs/research/step7-architecture.md documenting: the async dispatch architecture, sequence diagram (text-based), component responsibilities, how to run the demo, expected behavior differences vs step6",
+    "Update the sub-agents/spec-writer/README.md with clear instructions on: prerequisites, how to start the server, API endpoints, example curl commands for testing"
+  ],
+  "acceptance_criteria": [
+    "sub-agents/spec-writer/start.sh exists and is executable",
+    "docs/research/step7-architecture.md exists and describes the async flow",
+    "sub-agents/spec-writer/README.md has API endpoint documentation"
+  ],
+  "verification": [
+    "Run: cat sub-agents/spec-writer/start.sh to verify it starts uvicorn",
+    "Run: cat docs/research/step7-architecture.md to verify architecture documentation exists",
+    "Run: head -20 sub-agents/spec-writer/README.md to verify README has content"
+  ],
+  "blocked_reason": null,
+  "findings": "All three deliverables created. start.sh is executable and uses uvicorn on port 8080 (matching step7's SUB_AGENT_URL). Architecture doc includes text-based sequence diagram and comparison table vs step6. README enhanced with prerequisites, curl examples for all 3 endpoints, task lifecycle diagram, troubleshooting table, and integration instructions. TypeScript compilation still passes. Note: main.py defaults to port 8001 when run directly (python main.py), but start.sh and the documented commands use port 8080 via uvicorn CLI to match step7."
+}
