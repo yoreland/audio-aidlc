@@ -2,7 +2,7 @@
   "id": "FEAT-001",
   "type": "feat",
   "description": "Add approval/rejection API endpoints to the spec-writer sub-agent and update the task store, dashboard UI, and WebSocket stream to support human verify/approve flow. Also add parallel dispatch support to the TypeScript orchestrator (step8).",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "1. Update sub-agents/spec-writer/task_store.py: Add approval_status field (null | 'pending_approval' | 'approved' | 'rejected'), rejection_reason field, and approved_at/rejected_at timestamps to the task dict schema in create_task(). Add a new function approve_task(task_id) that sets approval_status='approved' and approved_at. Add a new function reject_task(task_id, reason) that sets approval_status='rejected', rejection_reason, and rejected_at. Both should call _notify() with event_kind 'task_approval_updated'.",
     "2. Update sub-agents/spec-writer/main.py: Add POST /tasks/{task_id}/approve endpoint (pydantic model ApproveRequest with no required fields). Add POST /tasks/{task_id}/reject endpoint (pydantic model RejectRequest with optional rejection_reason:str and optional instructions:str). Both endpoints call the new task_store functions, publish bus events ('task_approved'/'task_rejected'), and return the updated task. Update TaskStatusResponse model to include approval_status, rejection_reason. Update TaskSummary to include approval_status. Update _publish_task_event listener to handle the new 'task_approval_updated' event_kind. Add token auth to approval endpoints.",
@@ -29,5 +29,5 @@
     "cd sub-agents/spec-writer && pip install -r requirements-dev.txt -q && pytest tests/ -v"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Pre-existing test failure: test_dashboard_client_logic fails because node is not in default PATH (requires NVM sourcing). All 54 other tests pass plus 14 new approval tests. TypeScript strict check passes with no errors. Python 3.12 is required (strands-agents needs >=3.10, pyenv shell 3.12.13 used). The SPEC_WRITER_ALLOW_MISSING_NODE=1 env var skips the pre-existing failure."
 }
