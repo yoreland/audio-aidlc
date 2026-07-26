@@ -3,7 +3,7 @@
  * Produces PCM 16-bit, 16kHz, mono .raw files suitable for Nova Sonic input.
  */
 
-import { execSync } from "node:child_process";
+import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -90,14 +90,18 @@ for (const phrase of testPhrases) {
   console.log(`  Text: "${phrase.text}"`);
 
   try {
-    execSync(
-      `aws polly synthesize-speech ` +
-        `--output-format pcm ` +
-        `--sample-rate 16000 ` +
-        `--voice-id Matthew ` +
-        `--region us-east-1 ` +
-        `--text "${phrase.text}" ` +
-        `"${outputPath}"`,
+    execFileSync(
+      "aws",
+      [
+        "polly",
+        "synthesize-speech",
+        "--output-format", "pcm",
+        "--sample-rate", "16000",
+        "--voice-id", "Matthew",
+        "--region", "us-east-1",
+        "--text", phrase.text,
+        outputPath,
+      ],
       { stdio: "pipe" }
     );
 
@@ -117,14 +121,18 @@ for (const phrase of multiRolePhrases) {
   console.log(`  Text: "${phrase.text}"`);
 
   try {
-    execSync(
-      `aws polly synthesize-speech ` +
-        `--output-format pcm ` +
-        `--sample-rate 16000 ` +
-        `--voice-id ${phrase.voiceId} ` +
-        `--region us-east-1 ` +
-        `--text "${phrase.text}" ` +
-        `"${outputPath}"`,
+    execFileSync(
+      "aws",
+      [
+        "polly",
+        "synthesize-speech",
+        "--output-format", "pcm",
+        "--sample-rate", "16000",
+        "--voice-id", phrase.voiceId,
+        "--region", "us-east-1",
+        "--text", phrase.text,
+        outputPath,
+      ],
       { stdio: "pipe" }
     );
 

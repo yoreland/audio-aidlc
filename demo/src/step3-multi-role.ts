@@ -510,7 +510,7 @@ async function main() {
     console.log("\nFAILED: No turns completed successfully.");
   }
 
-  process.exit(0);
+  process.exit(allSucceeded ? 0 : 1);
 }
 
 main();
