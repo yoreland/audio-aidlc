@@ -1,0 +1,11 @@
+{
+  "task_id": "task-dashboard-websocket",
+  "task_description": "MVP roadmap item 2: real-time WebSocket dashboard. Add an event bus, WebSocket /ws stream, workflow event intake (POST /events) and task list endpoint to the spec-writer sub-agent, serve a dependency-free web dashboard showing live task progress, generated document previews and AI-DLC stage state, and publish workflow events from the Nova Sonic orchestrator (demo/src/step7-async-aidlc.ts) without blocking the audio stream.",
+  "status": "in_progress",
+  "feature_order": [
+    "FEAT-001",
+    "FEAT-002",
+    "FEAT-003"
+  ],
+  "blocked_reason": null
+}
