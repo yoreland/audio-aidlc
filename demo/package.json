@@ -1,0 +1,30 @@
+{
+  "name": "audio-aidlc-demo",
+  "version": "1.0.0",
+  "description": "Nova Sonic bidirectional streaming demo - Audio AI-DLC",
+  "type": "module",
+  "scripts": {
+    "build": "tsc",
+    "step1": "tsx src/step1-single-turn.ts",
+    "step1-cn": "tsx src/step1-chinese-test.ts",
+    "step2": "tsx src/step2-multi-turn.ts",
+    "step3": "tsx src/step3-multi-role.ts",
+    "step4": "tsx src/step4-aidlc-tool-use.ts",
+    "step5": "tsx src/step5-full-aidlc-workflow.ts",
+    "generate-audio": "tsx src/generate-test-audio.ts"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.785",
+    "@aws-sdk/credential-providers": "^3.782",
+    "@smithy/node-http-handler": "^4.0.4",
+    "@smithy/types": "^4.1.0",
+
+    "uuid": "^11.1.0"
+  },
+  "devDependencies": {
+    "@types/node": "^22.0.0",
+    "@types/uuid": "^10.0.0",
+    "tsx": "^4.23.1",
+    "typescript": "^5.7.0"
+  }
+}

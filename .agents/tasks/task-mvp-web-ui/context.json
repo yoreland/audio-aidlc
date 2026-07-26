@@ -1,0 +1,22 @@
+{
+  "project_type": "Full-stack TypeScript monorepo: React frontend + Node.js WebSocket backend connecting to AWS Nova 2 Sonic bidirectional streaming",
+  "language": "TypeScript",
+  "build_system": "npm workspaces monorepo. Frontend: Vite + React. Backend: tsx/tsc for Node.js. Root package.json orchestrates both.",
+  "test_framework": "Vitest for both frontend and backend unit tests",
+  "build_command": "npm run build (from root, builds both packages)",
+  "test_command": "npm test (from root, runs vitest in both packages)",
+  "verification_instructions": "1. npm install from root. 2. npm run build to verify TypeScript compiles. 3. npm test to run unit tests. 4. npm run dev to start both frontend (Vite dev server) and backend (Node.js WebSocket server) concurrently for manual testing.",
+  "snapshot_or_generated_files": null,
+  "setup_instructions": "1. cd /projects/sandbox/audio-aidlc. 2. npm install (root workspace). 3. npm run build. 4. npm test.",
+  "environment_constraints": "OPEN_INTERNET - full access to npm registry, can install all dependencies. AWS credentials required at runtime for Nova 2 Sonic calls but not for build/test (tests mock the AWS client). Node.js v22 available.",
+  "contribution_requirements": "ESLint + Prettier for code formatting. TypeScript strict mode. ES2022 target with NodeNext module resolution for backend. Modern ESM throughout.",
+  "key_patterns": "1. demo/src/client.ts has NovaSonicBidirectionalStreamClient using EventQueue pattern for async bidirectional streaming. 2. demo/src/step5-full-aidlc-workflow.ts has the complete AI-DLC tool definitions (10 tools), system prompt, EventQueue class, tool execution handlers, and document builders. 3. Text input mode: contentStart with type=TEXT, interactive=true, role=USER + silent audio background. 4. Tool results sent via contentStart with type=TOOL, role=TOOL, toolResultInputConfiguration. 5. Audio output is base64 PCM 24kHz 16-bit mono. 6. Model: amazon.nova-2-sonic-v1:0 in us-east-1.",
+  "relevant_files": [
+    "demo/src/client.ts",
+    "demo/src/step5-full-aidlc-workflow.ts",
+    "demo/src/types.ts",
+    "demo/src/consts.ts",
+    "docs/research/2025-07-26-progress-summary.md"
+  ],
+  "directory_structure": "Current: demo/ (research/validation code), docs/research/ (progress docs). New structure: packages/server/ (Node.js WebSocket backend), packages/web/ (React frontend with Vite), package.json (root workspace). The demo/ folder remains as reference."
+}

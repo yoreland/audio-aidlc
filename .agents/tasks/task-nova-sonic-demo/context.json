@@ -1,0 +1,27 @@
+{
+  "project_type": "TypeScript Node.js CLI demo scripts for AWS Nova Sonic speech-to-speech",
+  "language": "TypeScript",
+  "build_system": "npm with tsc (TypeScript compiler), tsx for running TS directly",
+  "test_framework": "Manual integration testing via running the demo scripts against live Nova Sonic API",
+  "build_command": "cd demo && npm run build",
+  "test_command": "cd demo && npm run step1",
+  "verification_instructions": "Run each demo step (step1, step2, step3) and verify audio output files are produced and transcription text is captured. Check output/ directory for output-audio.raw and transcription.txt files.",
+  "snapshot_or_generated_files": null,
+  "setup_instructions": "cd demo && npm install",
+  "environment_constraints": "OPEN_INTERNET - full network access. Node.js v22.23.1, TypeScript 7.0.2, pnpm available. AWS IAM Role credentials injected (SigV4 works). No ffmpeg or sox installed. AWS Polly available for generating test audio (PCM 16-bit 16kHz). No audio playback capability (headless server).",
+  "contribution_requirements": "Code in TypeScript, use ESLint + Prettier. Demo scripts in demo/ directory.",
+  "key_patterns": "Reference implementation from aws-samples/amazon-nova-samples/speech-to-speech/sample-codes/websocket-nodejs. Uses @aws-sdk/client-bedrock-runtime InvokeModelWithBidirectionalStreamCommand. Protocol: HTTP/2 event-stream with JSON events (sessionStart, promptStart, contentStart, audioInput, contentEnd, promptEnd, sessionEnd). Audio format: PCM 16-bit, 16kHz mono input, 24kHz mono output. Base64 encoding for audio chunks. Response events: textOutput, audioOutput, contentStart, contentEnd, toolUse. Uses rxjs Subject for queue signaling. Client creates sessions with async iterables that feed events to the bidirectional stream.",
+  "relevant_files": [
+    "demo/package.json",
+    "demo/tsconfig.json",
+    "demo/src/client.ts (Nova Sonic client wrapper)",
+    "demo/src/types.ts (type definitions)",
+    "demo/src/consts.ts (default configurations)",
+    "demo/src/step1-single-turn.ts (Step 1: single-turn audio file input)",
+    "demo/src/step2-multi-turn.ts (Step 2: multi-turn with meeting minutes)",
+    "demo/src/step3-multi-role.ts (Step 3: multi-turn + 2 human roles)",
+    "demo/src/generate-test-audio.ts (generate test PCM audio via AWS Polly)",
+    "demo/audio/ (directory for test audio files)"
+  ],
+  "directory_structure": "Root has docs/ only. Will create demo/ directory with: src/ for TypeScript source, audio/ for test audio files, output/ for generated output. The demo/src/client.ts will be adapted from the reference aws-samples implementation."
+}
