@@ -1,0 +1,30 @@
+{
+  "id": "FEAT-004",
+  "type": "fix",
+  "description": "Add detailed debug logging to nova-sonic-session.ts and ws-handler.ts to diagnose why Nova Sonic never responds to text messages, then rebuild/redeploy and test",
+  "status": "in_progress",
+  "steps": [
+    "Add logging to sendTextMessage() in nova-sonic-session.ts: log text content and speaker",
+    "Add logging to processResponse() in nova-sonic-session.ts: log EVERY event received with a counter",
+    "Add logging to sendAudioChunk() in nova-sonic-session.ts: log first audio chunk received (once only)",
+    "Add logging to silence loop: log first silence sent, then count every 100 iterations",
+    "Add logging to ws-handler.ts: log session-start, text-input, audio-data messages received from client",
+    "Rebuild Docker image, push to ECR, redeploy ECS",
+    "Wait for ECS to stabilize and run ws-test2.mjs test",
+    "Fetch CloudWatch logs and analyze results"
+  ],
+  "acceptance_criteria": [
+    "All debug logging is in place and builds successfully",
+    "Docker image is rebuilt and pushed to ECR",
+    "ECS service is redeployed with new image",
+    "ws-test2.mjs test is run and results analyzed",
+    "CloudWatch logs are fetched and findings reported"
+  ],
+  "verification": [
+    "docker build succeeds",
+    "ECS service reaches steady state",
+    "ws-test2.mjs connects and sends text"
+  ],
+  "blocked_reason": null,
+  "findings": null
+}

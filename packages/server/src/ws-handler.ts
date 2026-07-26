@@ -122,6 +122,7 @@ export function handleConnection(ws: WebSocket): void {
 
     switch (msg.type) {
       case "session-start": {
+        console.log("[WS] Received 'session-start' message from client");
         if (session?.isActive) {
           send(ws, { type: "error", message: "Session already active" });
           return;
@@ -280,14 +281,19 @@ export function handleConnection(ws: WebSocket): void {
 
       case "audio-data": {
         if (session?.isActive) {
+          console.log(`[WS] Received 'audio-data' from client. data length=${msg.data?.length || 0}`);
           session.sendAudioChunk(msg.data);
         }
         break;
       }
 
       case "text-input": {
+        console.log(`[WS] Received 'text-input' from client: speaker="${msg.speaker}", text="${msg.text}"`);
         if (session?.isActive) {
+          console.log(`[WS] Session is active, forwarding text to Nova Sonic`);
           session.sendTextMessage(msg.speaker, msg.text);
+        } else {
+          console.log(`[WS] Session NOT active, cannot send text message`);
         }
         break;
       }

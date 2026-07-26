@@ -175,7 +175,13 @@ export class NovaSonicSession extends EventEmitter {
   }
 
   sendTextMessage(speaker: string, text: string): void {
-    if (!this.active) return;
+    if (!this.active) {
+      console.log(`[NovaSonicSession] sendTextMessage called but session not active. speaker=${speaker}, text="${text}"`);
+      return;
+    }
+
+    console.log(`[NovaSonicSession] sendTextMessage called: speaker="${speaker}", text="${text}"`);
+    console.log(`[NovaSonicSession] sendTextMessage: promptName=${this.promptName}, eventQueue closed=${this.eventQueue.isClosed}`);
 
     const contentName = uuidv4();
 
@@ -210,10 +216,19 @@ export class NovaSonicSession extends EventEmitter {
         },
       },
     });
+
+    console.log(`[NovaSonicSession] sendTextMessage: all 3 events enqueued (contentStart, textInput, contentEnd) for contentName=${contentName}`);
   }
+
+  private audioChunkCount = 0;
 
   sendAudioChunk(base64Audio: string): void {
     if (!this.active) return;
+
+    this.audioChunkCount++;
+    if (this.audioChunkCount === 1) {
+      console.log(`[NovaSonicSession] First audio chunk received from client. Size: ${base64Audio.length} chars (base64)`);
+    }
 
     this.eventQueue.enqueue({
       event: {
@@ -314,6 +329,8 @@ export class NovaSonicSession extends EventEmitter {
     });
   }
 
+  private silenceCount = 0;
+
   private startSilenceLoop(): void {
     // Send silence periodically to keep the stream alive
     const silenceChunk = Buffer.alloc(1024, 0).toString("base64");
@@ -321,6 +338,12 @@ export class NovaSonicSession extends EventEmitter {
       if (!this.active) {
         this.stopSilenceLoop();
         return;
+      }
+      this.silenceCount++;
+      if (this.silenceCount === 1) {
+        console.log(`[NovaSonicSession] Silence loop: first silence chunk sent. Interval=${AUDIO_CHUNK_DELAY_MS}ms`);
+      } else if (this.silenceCount % 100 === 0) {
+        console.log(`[NovaSonicSession] Silence loop: ${this.silenceCount} chunks sent so far`);
       }
       this.eventQueue.enqueue({
         event: {
@@ -396,36 +419,39 @@ export class NovaSonicSession extends EventEmitter {
     let currentToolUseId = "";
     let currentToolName = "";
     let toolInputBuffer = "";
+    let eventCounter = 0;
 
     for await (const event of body) {
+      eventCounter++;
+
       // Handle error events from the stream
       if ("internalServerException" in event) {
-        console.error("[NovaSonicSession] InternalServerException in stream:", event.internalServerException);
+        console.error(`[NovaSonicSession] Response event #${eventCounter}: internalServerException`, event.internalServerException);
         this.emit("error", new Error(`InternalServerException: ${JSON.stringify(event.internalServerException)}`));
         continue;
       }
       if ("modelStreamErrorException" in event) {
-        console.error("[NovaSonicSession] ModelStreamErrorException:", event.modelStreamErrorException);
+        console.error(`[NovaSonicSession] Response event #${eventCounter}: modelStreamErrorException`, event.modelStreamErrorException);
         this.emit("error", new Error(`ModelStreamError: ${JSON.stringify(event.modelStreamErrorException)}`));
         continue;
       }
       if ("validationException" in event) {
-        console.error("[NovaSonicSession] ValidationException:", event.validationException);
+        console.error(`[NovaSonicSession] Response event #${eventCounter}: validationException`, event.validationException);
         this.emit("error", new Error(`ValidationException: ${JSON.stringify(event.validationException)}`));
         continue;
       }
       if ("throttlingException" in event) {
-        console.error("[NovaSonicSession] ThrottlingException:", event.throttlingException);
+        console.error(`[NovaSonicSession] Response event #${eventCounter}: throttlingException`, event.throttlingException);
         this.emit("error", new Error(`ThrottlingException: ${JSON.stringify(event.throttlingException)}`));
         continue;
       }
       if ("modelTimeoutException" in event) {
-        console.error("[NovaSonicSession] ModelTimeoutException:", event.modelTimeoutException);
+        console.error(`[NovaSonicSession] Response event #${eventCounter}: modelTimeoutException`, event.modelTimeoutException);
         this.emit("error", new Error(`ModelTimeoutException: ${JSON.stringify(event.modelTimeoutException)}`));
         continue;
       }
       if ("serviceUnavailableException" in event) {
-        console.error("[NovaSonicSession] ServiceUnavailableException:", event.serviceUnavailableException);
+        console.error(`[NovaSonicSession] Response event #${eventCounter}: serviceUnavailableException`, event.serviceUnavailableException);
         this.emit("error", new Error(`ServiceUnavailableException: ${JSON.stringify(event.serviceUnavailableException)}`));
         continue;
       }
@@ -435,8 +461,13 @@ export class NovaSonicSession extends EventEmitter {
         try {
           const parsed = JSON.parse(text);
 
+          // Log every event type received
+          const eventType = Object.keys(parsed.event || {})[0] || "unknown";
+          console.log(`[NovaSonicSession] Response event #${eventCounter}: chunk/${eventType}`);
+
           if (parsed.event?.contentStart) {
             const cs = parsed.event.contentStart;
+            console.log(`[NovaSonicSession]   contentStart: type=${cs.type}, role=${cs.role}, toolName=${cs.toolName || "N/A"}`);
             if (cs.type === "TOOL") {
               currentToolUseId = cs.toolUseId || "";
               currentToolName = cs.toolName || "";
@@ -444,6 +475,7 @@ export class NovaSonicSession extends EventEmitter {
             }
           } else if (parsed.event?.textOutput) {
             const to = parsed.event.textOutput;
+            console.log(`[NovaSonicSession]   textOutput: role=${to.role}, contentLength=${(to.content || "").length}, content="${(to.content || "").substring(0, 100)}"`);
             if (currentToolUseId && currentToolName) {
               // This is tool input content
               toolInputBuffer += to.content || "";
@@ -454,11 +486,13 @@ export class NovaSonicSession extends EventEmitter {
               });
             }
           } else if (parsed.event?.audioOutput) {
+            console.log(`[NovaSonicSession]   audioOutput: contentLength=${(parsed.event.audioOutput.content || "").length}`);
             this.emit("audioOutput", {
               content: parsed.event.audioOutput.content || "",
             });
           } else if (parsed.event?.contentEnd) {
             const ce = parsed.event.contentEnd;
+            console.log(`[NovaSonicSession]   contentEnd: type=${ce.type}, stopReason=${ce.stopReason || "N/A"}`);
             if (ce.type === "TOOL" && currentToolUseId && currentToolName) {
               this.emit("toolUse", {
                 toolName: currentToolName,
@@ -472,11 +506,21 @@ export class NovaSonicSession extends EventEmitter {
             if (ce.stopReason === "END_TURN") {
               this.emit("turnEnd");
             }
+          } else {
+            // Unknown event type within chunk
+            console.log(`[NovaSonicSession]   Unknown event in chunk: ${text.substring(0, 200)}`);
           }
         } catch {
-          // Non-JSON response, skip
+          // Non-JSON response
+          console.log(`[NovaSonicSession] Response event #${eventCounter}: chunk/non-JSON (length=${text.length}): "${text.substring(0, 100)}"`);
         }
+      } else {
+        // Not a chunk event - log the keys
+        const keys = Object.keys(event);
+        console.log(`[NovaSonicSession] Response event #${eventCounter}: non-chunk event, keys=[${keys.join(", ")}]`);
       }
     }
+
+    console.log(`[NovaSonicSession] Response stream ended. Total events received: ${eventCounter}`);
   }
 }
