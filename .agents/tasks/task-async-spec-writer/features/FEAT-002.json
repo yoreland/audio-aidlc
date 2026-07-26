@@ -1,0 +1,36 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Create demo/src/step7-async-aidlc.ts that modifies the step6 pattern to dispatch spec generation asynchronously via HTTP to the sub-agent, proving the Nova Sonic audio stream is not blocked. Tool calls (generate_requirements_spec, generate_user_stories_spec, generate_application_design_spec) return immediately with {status: 'dispatched', task_id: 'xxx'} and Nova Sonic continues the conversation. A new tool 'check_task_status' allows polling for results. Also add a new tool 'get_task_result' to retrieve completed documents.",
+  "status": "pending",
+  "steps": [
+    "Create demo/src/step7-async-aidlc.ts by copying the structure of step6-hybrid-aidlc.ts but with the following key modifications:",
+    "Replace the synchronous callClaude() function with an async dispatchToSubAgent(docType, context) function that makes HTTP POST to http://localhost:8080/tasks with {doc_type, context, task_id: uuid}. It returns immediately with the task_id.",
+    "Modify the executeTool() function for generate_requirements_spec, generate_user_stories_spec, generate_application_design_spec: instead of awaiting callClaude(), call dispatchToSubAgent() and return JSON {status: 'dispatched', task_id, message: 'Spec generation dispatched to sub-agent'}",
+    "Add a new tool definition 'check_task_status' with input schema {task_id: string} that makes HTTP GET to http://localhost:8080/tasks/{task_id} and returns the status (pending/in_progress/completed/failed)",
+    "Add a new tool definition 'get_task_result' with input schema {task_id: string} that makes HTTP GET to http://localhost:8080/tasks/{task_id} and returns the full result text if completed",
+    "Update the SYSTEM_PROMPT to inform Nova Sonic about the async workflow: after dispatching a spec generation task, it should continue the conversation and periodically check_task_status or get_task_result when the user asks about progress",
+    "Update the TOOL_DEFINITIONS array to include check_task_status and get_task_result (total 11 tools)",
+    "Add a dispatchedTasks map to track task_ids dispatched during the session for the validation summary",
+    "Update the validation summary (printValidationSummary) to show async dispatch metrics: tasks dispatched, tasks completed, time savings vs sync",
+    "Add 'step7' script to demo/package.json: \"step7\": \"tsx src/step7-async-aidlc.ts\"",
+    "Add timing measurements: record when each task is dispatched and when results are retrieved, to demonstrate the non-blocking behavior"
+  ],
+  "acceptance_criteria": [
+    "demo/src/step7-async-aidlc.ts exists and compiles without TypeScript errors (npx tsc --noEmit)",
+    "Tool calls for generate_*_spec return immediately with {status: 'dispatched', task_id: ...} instead of blocking",
+    "The file includes check_task_status and get_task_result tool definitions",
+    "The system prompt mentions async dispatch and checking task status",
+    "demo/package.json includes 'step7' script entry",
+    "The dispatchToSubAgent function makes HTTP POST to localhost:8080/tasks",
+    "The validation summary includes async dispatch metrics"
+  ],
+  "verification": [
+    "Run: cd demo && npx tsc --noEmit to verify TypeScript compilation passes",
+    "Run: grep -c 'dispatchToSubAgent' demo/src/step7-async-aidlc.ts to confirm async dispatch function exists",
+    "Run: grep 'check_task_status' demo/src/step7-async-aidlc.ts to confirm polling tool exists",
+    "Run: grep '\"step7\"' demo/package.json to confirm script entry"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}

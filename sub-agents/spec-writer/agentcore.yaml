@@ -1,0 +1,6 @@
+project_name: specwriter
+framework: Strands
+model_provider: Bedrock
+model_id: us.anthropic.claude-sonnet-4-6
+region: us-east-1
+description: AgentCore sub-agent for async spec document generation (requirements, user stories, app design)
