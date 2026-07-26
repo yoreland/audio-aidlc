@@ -5,7 +5,7 @@ import { PushToTalkButton } from "./components/PushToTalkButton.js";
 import { MeetingDisplay } from "./components/MeetingDisplay.js";
 import { TranscriptPanel } from "./components/TranscriptPanel.js";
 import { ConnectionStatus } from "./components/ConnectionStatus.js";
-import { useState, useCallback, useRef } from "react";
+import { useState, useCallback, useRef, useEffect } from "react";
 
 export default function App() {
   const { playChunk, stop: stopAudio, resume: resumeAudio } = useAudioPlayer(24000);
@@ -67,6 +67,40 @@ export default function App() {
     activeSpeakerRef.current = null;
   }, [stopRecording]);
 
+  // Keyboard shortcuts: hold "A" for Person A mic, hold "B" for Person B mic
+  useEffect(() => {
+    const activeKeysRef = new Set<string>();
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      // Ignore if typing in an input/textarea
+      const target = e.target as HTMLElement;
+      if (target.tagName === "INPUT" || target.tagName === "TEXTAREA") return;
+      if (e.repeat) return;
+
+      const key = e.key.toLowerCase();
+      if ((key === "a" || key === "b") && !activeKeysRef.has(key)) {
+        activeKeysRef.add(key);
+        const speaker = key === "a" ? "person-a" : "person-b";
+        handleRecordingStart(speaker);
+      }
+    };
+
+    const handleKeyUp = (e: KeyboardEvent) => {
+      const key = e.key.toLowerCase();
+      if ((key === "a" || key === "b") && activeKeysRef.has(key)) {
+        activeKeysRef.delete(key);
+        handleRecordingStop();
+      }
+    };
+
+    window.addEventListener("keydown", handleKeyDown);
+    window.addEventListener("keyup", handleKeyUp);
+    return () => {
+      window.removeEventListener("keydown", handleKeyDown);
+      window.removeEventListener("keyup", handleKeyUp);
+    };
+  }, [handleRecordingStart, handleRecordingStop]);
+
   const handleSendText = (speaker: string) => {
     if (textInput.trim()) {
       sendTextInput(speaker, textInput.trim());
@@ -112,7 +146,7 @@ export default function App() {
       {/* Main Content - Two Panel Layout */}
       <main className="flex-1 flex overflow-hidden">
         {/* Left Panel - Controls */}
-        <div className="w-80 border-r border-gray-700 flex flex-col p-4 gap-4">
+        <div className="w-80 border-r border-gray-700 flex flex-col p-4 gap-4 min-h-0">
           {/* Session Controls */}
           <div className="flex gap-2">
             <button
@@ -136,6 +170,7 @@ export default function App() {
             <PushToTalkButton
               speaker="person-a"
               label="Person A"
+              shortcutKey="A"
               disabled={connectionState !== "connected"}
               onRecordingStart={() => handleRecordingStart("person-a")}
               onRecordingStop={handleRecordingStop}
@@ -143,6 +178,7 @@ export default function App() {
             <PushToTalkButton
               speaker="person-b"
               label="Person B"
+              shortcutKey="B"
               disabled={connectionState !== "connected"}
               onRecordingStart={() => handleRecordingStart("person-b")}
               onRecordingStop={handleRecordingStop}
@@ -177,7 +213,7 @@ export default function App() {
           </div>
 
           {/* Transcript */}
-          <div className="flex-1 overflow-hidden">
+          <div className="flex-1 min-h-0 overflow-hidden">
             <TranscriptPanel entries={transcript} />
           </div>
         </div>

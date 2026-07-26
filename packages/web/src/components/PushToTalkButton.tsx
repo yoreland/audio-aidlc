@@ -4,6 +4,7 @@ import { useState, useCallback } from "react";
 interface PushToTalkButtonProps {
   speaker: string;
   label: string;
+  shortcutKey?: string;
   disabled?: boolean;
   onRecordingStart?: () => void;
   onRecordingStop?: () => void;
@@ -12,6 +13,7 @@ interface PushToTalkButtonProps {
 export function PushToTalkButton({
   speaker,
   label,
+  shortcutKey,
   disabled = false,
   onRecordingStart,
   onRecordingStop,
@@ -50,7 +52,7 @@ export function PushToTalkButton({
     >
       {isPressed ? <Mic className="w-5 h-5 animate-pulse" /> : <MicOff className="w-5 h-5" />}
       <span>
-        {label} {isPressed ? "(Recording...)" : "(Hold to Talk)"}
+        {label} {isPressed ? "(Recording...)" : `(Hold${shortcutKey ? ` / Key "${shortcutKey}"` : ""})`}
       </span>
     </button>
   );
