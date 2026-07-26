@@ -1,7 +1,7 @@
 {
   "task_id": "task-aws-deployment",
   "task_description": "Deploy the audio-aidlc application to AWS using Docker + ECS Fargate with internal ALB (CloudFront-only access via managed prefix list) and CloudFront as the public-facing distribution",
-  "status": "in_progress",
+  "status": "completed",
   "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
   "blocked_reason": null,
   "verification": {
