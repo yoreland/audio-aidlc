@@ -2,7 +2,7 @@
   "id": "FEAT-002",
   "type": "feat",
   "description": "Implement Step 2: Multi-turn conversation that progressively builds a meeting minutes markdown document. Each turn sends audio, gets a response, and the system prompt instructs Nova Sonic to maintain and refine meeting minutes as a markdown spec.",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "Generate additional test audio files for multi-turn conversation using Polly. Create 3-4 sequential meeting utterances: (1) Opening/agenda setting, (2) Discussion point about architecture decisions, (3) Action items and assignments, (4) Summary/closing. Save as demo/audio/turn-1.raw, turn-2.raw, etc.",
     "Create demo/src/step2-multi-turn.ts that implements multi-turn conversation: For each turn, start a new prompt within the same session (or a new session if the protocol requires it). After each response, accumulate the transcript and use a system prompt that instructs Nova Sonic to act as a meeting facilitator generating meeting minutes. The system prompt should say something like: 'You are a meeting facilitator. After each participant speaks, update and output the meeting minutes in markdown format. Include: attendees, agenda items discussed, key decisions, and action items.'",
@@ -22,5 +22,5 @@
     "Run `cd /projects/sandbox/audio-aidlc/demo && npm run step2` to validate multi-turn conversation with progressive meeting minutes generation"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Successfully implemented multi-turn conversation with 4 turns all completing with both text and audio responses. Key findings: (1) A 5-second delay between turns is required to avoid 'Timed out waiting for input events' errors from the server - without this delay, turns 2-4 reliably fail. This appears to be a rate limit or connection cooldown issue on the Nova Sonic service. (2) Each turn creates a fresh NovaSonicBidirectionalStreamClient instance for a clean session. (3) The model responds verbally rather than outputting raw markdown - it acts as a meeting facilitator giving verbal acknowledgments. Therefore, meeting minutes are constructed programmatically from the accumulated user transcripts and assistant responses rather than relying on the model to output markdown directly. (4) The model correctly identifies and summarizes discussion points, action items, and decisions. (5) Silence duration of 2500ms works well for triggering end-of-speech. (6) Retry logic (up to 2 retries with 5s wait) helps handle occasional timeouts. (7) Audio files generated via Polly are listed in generate-test-audio.ts for reproducibility."
 }
