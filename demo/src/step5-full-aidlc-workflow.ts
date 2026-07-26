@@ -109,6 +109,9 @@ const SCRIPTED_MESSAGES = [
   "approve",
   "微服务架构，前后端分离，用 React + Node.js + PostgreSQL",
   "approve, 进入下一阶段",
+  // Additional turns to allow application design stage to complete
+  "A, A, B, 使用微服务架构", // Turn 9: answer design questions
+  "approve, 完成设计", // Turn 10: approve design doc
 ];
 
 // Dynamic answer sets for when AI asks questions
@@ -516,6 +519,30 @@ function logAudit(entry: string): void {
   auditLog.push(`[${timestamp}] ${entry}`);
 }
 
+// --- Stage Name Normalization ---
+// The model may use shortened or variant stage names; normalize to canonical forms.
+const STAGE_NAME_MAP: Record<string, string> = {
+  requirements: "requirements_analysis",
+  requirement: "requirements_analysis",
+  requirements_analysis: "requirements_analysis",
+  design: "application_design",
+  app_design: "application_design",
+  application_design: "application_design",
+  user_stories: "user_stories",
+  stories: "user_stories",
+  user_story: "user_stories",
+  workspace_detection: "workspace_detection",
+  workspace: "workspace_detection",
+  workflow_planning: "workflow_planning",
+  workflow: "workflow_planning",
+  planning: "workflow_planning",
+};
+
+function normalizeStage(stage: string): string {
+  const lower = stage.toLowerCase().trim();
+  return STAGE_NAME_MAP[lower] || lower;
+}
+
 // --- Tool Execution ---
 function executeTool(toolName: string, inputContent: string): string {
   let args: Record<string, unknown>;
@@ -632,18 +659,20 @@ function executeTool(toolName: string, inputContent: string): string {
       const from = (args.from as string) || "unknown";
       const to = (args.to as string) || "unknown";
       const reason = (args.reason as string) || "";
-      aidlcState.currentStage = to;
+      const normalizedFrom = normalizeStage(from);
+      const normalizedTo = normalizeStage(to);
+      aidlcState.currentStage = normalizedTo;
       aidlcState.stageHistory.push({
-        stage: from,
+        stage: normalizedFrom,
         status: "complete",
         timestamp: new Date().toISOString(),
       });
-      console.log(`    [TOOL] advance_stage: ${from} -> ${to} (${reason})`);
-      logAudit(`STAGE_ADVANCE: ${from} -> ${to} | reason: ${reason}`);
+      console.log(`    [TOOL] advance_stage: ${from} -> ${to} (normalized: ${normalizedFrom} -> ${normalizedTo}) (${reason})`);
+      logAudit(`STAGE_ADVANCE: ${normalizedFrom} -> ${normalizedTo} | reason: ${reason}`);
       return JSON.stringify({
         success: true,
-        message: `已从 "${from}" 推进到 "${to}"`,
-        current_stage: to,
+        message: `已从 "${normalizedFrom}" 推进到 "${normalizedTo}"`,
+        current_stage: normalizedTo,
       });
     }
 
@@ -668,15 +697,16 @@ function executeTool(toolName: string, inputContent: string): string {
     case "update_state": {
       const stage = (args.stage as string) || "unknown";
       const status = (args.status as string) || "in_progress";
+      const normalizedStage = normalizeStage(stage);
       aidlcState.stageHistory.push({
-        stage,
+        stage: normalizedStage,
         status,
         timestamp: new Date().toISOString(),
       });
-      console.log(`    [TOOL] update_state: ${stage} = ${status}`);
+      console.log(`    [TOOL] update_state: ${normalizedStage} = ${status}`);
       return JSON.stringify({
         success: true,
-        message: `状态已更新: ${stage} = ${status}`,
+        message: `状态已更新: ${normalizedStage} = ${status}`,
         current_state: aidlcState.currentStage,
       });
     }
@@ -849,18 +879,20 @@ function getDynamicResponse(
     .replace(/\{\s*"interrupted"\s*:\s*true\s*\}/g, "")
     .trim();
 
-  // If the AI is asking questions, provide answers
+  // If the AI is asking questions, provide answers based on turn position.
+  // NOTE: We use turnIndex as the primary selector because aidlcState.currentStage
+  // may already have been advanced by tool execution before this function runs.
   if (cleanText.includes("?") || cleanText.includes("\uff1f")) {
-    if (aidlcState.currentStage === "requirements_analysis" || turnIndex <= 2) {
+    if (turnIndex <= 2) {
       if (turnIndex === 1) {
         return "A, B, A, C";
       }
       return SCRIPTED_MESSAGES[turnIndex] || "ok, \u8bf7\u7ee7\u7eed";
     }
-    if (aidlcState.currentStage === "user_stories" || turnIndex === 4) {
+    if (turnIndex === 4) {
       return "A, A, B";
     }
-    if (aidlcState.currentStage === "application_design" || turnIndex === 6) {
+    if (turnIndex >= 6 && turnIndex <= 8) {
       return "B, A, A";
     }
   }
@@ -1364,7 +1396,9 @@ function buildStateDoc(): string {
     "application_design",
   ];
   for (const stage of stages) {
-    const entry = aidlcState.stageHistory.find((s) => s.stage === stage);
+    const entry = aidlcState.stageHistory.find(
+      (s) => s.stage === stage || normalizeStage(s.stage) === stage
+    );
     const mark = entry?.status === "complete" ? "x" : " ";
     lines.push(`- [${mark}] ${stage} ${entry ? `(${entry.status})` : ""}`);
   }
