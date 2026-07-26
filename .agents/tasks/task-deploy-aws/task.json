@@ -1,7 +1,0 @@
-{
-  "task_id": "task-deploy-aws",
-  "task_description": "Deploy the audio-aidlc application to AWS using CDK (ECS Fargate + CloudFront), push Docker image, and verify the deployment is working",
-  "status": "in_progress",
-  "feature_order": ["FEAT-001"],
-  "blocked_reason": null
-}

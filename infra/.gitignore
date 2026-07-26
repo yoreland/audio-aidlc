@@ -1,8 +1,0 @@
-node_modules/
-dist/
-cdk.out/
-cdk.context.json
-*.js
-*.d.ts
-*.d.ts.map
-!jest.config.js
