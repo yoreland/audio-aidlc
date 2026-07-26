@@ -1,0 +1,7 @@
+{
+  "task_id": "task-step5-full-aidlc-workflow",
+  "task_description": "Create step5-full-aidlc-workflow.ts to validate Nova 2 Sonic can follow a complete AI-DLC Inception Phase workflow (Workspace Detection through Application Design) using tool use, with structured multi-turn dialogue simulating a SaaS CRM project, producing AI-DLC compliant documentation.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001"],
+  "blocked_reason": null
+}

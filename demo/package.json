@@ -10,6 +10,7 @@
     "step2": "tsx src/step2-multi-turn.ts",
     "step3": "tsx src/step3-multi-role.ts",
     "step4": "tsx src/step4-aidlc-tool-use.ts",
+    "step5": "tsx src/step5-full-aidlc-workflow.ts",
     "generate-audio": "tsx src/generate-test-audio.ts"
   },
   "dependencies": {
