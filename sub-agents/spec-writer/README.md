@@ -36,9 +36,25 @@ export PYENV_VERSION=3.10.20
 # Install dependencies
 pip install -r requirements.txt
 
-# Start the server on port 8080
-uvicorn main:app --host 0.0.0.0 --port 8080
+# Start the server on port 8080 (loopback only, see Configuration below)
+uvicorn main:app --host 127.0.0.1 --port 8080
 ```
+
+## Configuration
+
+| Environment variable | Default | Purpose |
+|----------------------|---------|---------|
+| `SPEC_WRITER_HOST` | `127.0.0.1` | Interface `start.sh` and `python main.py` bind. Loopback by default because the dashboard stream carries document previews and conversation text over plain HTTP. Set `0.0.0.0` for a container or remote access, together with a token. |
+| `SPEC_WRITER_PORT` | `8080` | Listen port. Must match `SUB_AGENT_URL` in `demo/src/step7-async-aidlc.ts`. |
+| `SPEC_WRITER_DASHBOARD_TOKEN` | unset | When set, `POST /events` requires the header `X-Dashboard-Token` and `WebSocket /ws` requires `?token=...`. |
+| `SPEC_WRITER_ALLOWED_ORIGINS` | unset | Comma separated extra browser origins allowed to open `/ws`. Loopback origins are always allowed. |
+| `SPEC_WRITER_TASKS_DIR` | `tasks/` | Where task JSON files are persisted (tests point this at a tmp dir). |
+
+WebSocket handshakes are not covered by the same-origin policy, so `/ws` checks the `Origin`
+header itself and rejects anything that is neither loopback nor allow-listed. A request with no
+`Origin` (curl, the step7 orchestrator, the test client) is not a browser and is accepted.
+Nothing here is a substitute for network isolation: the service speaks plain HTTP and none of
+the endpoints authenticate unless `SPEC_WRITER_DASHBOARD_TOKEN` is set.
 
 ## API Endpoints
 
@@ -211,6 +227,17 @@ curl -X POST http://localhost:8080/events \
 
 **Response:** `{"accepted": true, "seq": 7}`. A blank `event_type` returns 400.
 
+Limits, because every event is retained in the workflow snapshot and replayed to dashboard
+clients: `event_type` and `stage` are capped at 64 characters (400 if longer), `detail` must
+serialize to at most 8000 characters (413 if larger), and the per event type counters in the
+snapshot are capped at 64 distinct keys with the rest folded into an `other` bucket. When
+`SPEC_WRITER_DASHBOARD_TOKEN` is set the header `X-Dashboard-Token` is required (401 without).
+
+A `session_start` event (or a `detail.session_id` that differs from the current one) clears the
+workflow snapshot, so a second `npm run step7` starts from an empty stage timeline. Only
+`session_start`, `workspace_detection` and `stage_advance` move the current stage; other events
+carry the stage they refer to without rewinding the timeline.
+
 ---
 
 ### Event Stream
@@ -219,9 +246,18 @@ curl -X POST http://localhost:8080/events \
 WebSocket /ws
 ```
 
-Sends a `snapshot` message (tasks, workflow state, recent events, server info) on connect, then
-streams live events: `task_created`, `task_updated`, `task_completed`, `task_failed` and
-`workflow_event`. Send the text `ping` to receive a `pong` keep-alive.
+Sends a `snapshot` message (tasks, workflow state, recent events, `last_seq`, server info) on
+connect, then streams live events: `task_created`, `task_updated`, `task_completed`,
+`task_failed`, `workflow_event` and `stream_gap`. Send the text `ping` to receive a `pong`
+keep-alive.
+
+`last_seq` is the highest sequence number contained in the replayed history; the server drops
+queued events at or below it so an event published while the snapshot was being built is not
+delivered twice. If a slow client's queue overflows the discarded events are reported as a
+`stream_gap` message instead of vanishing silently.
+
+The handshake is rejected (HTTP 403) for a non-loopback browser `Origin`, and requires
+`?token=...` when `SPEC_WRITER_DASHBOARD_TOKEN` is set.
 
 ## Task Lifecycle
 
@@ -255,9 +291,12 @@ What it shows:
 - **Event log** of the last 100 events with timestamps
 
 The page connects to `/ws`, applies the initial snapshot, then updates incrementally. If the
-connection drops it reconnects with backoff (1s, 2s, 4s, 8s, capped at 10s) and refetches
-`GET /tasks`, so no state is lost. Files live in `dashboard/` (`index.html`, `app.js`,
-`styles.css`).
+connection drops it reconnects with backoff (1s, 2s, 4s, 8s, capped at 10s), replays the
+snapshot and refetches `GET /tasks`; both are merged by `updated_at` and de-duplicated by `seq`,
+so a reconnect never rolls a task card back to an older status and never double counts an event.
+What a long disconnect can lose is event log detail: only the last 50 events are replayed and
+the bus keeps at most 200, so anything older is gone. Files live in `dashboard/`
+(`index.html`, `app.js`, `styles.css`).
 
 See [docs/research/step8-dashboard.md](../../docs/research/step8-dashboard.md) for the
 architecture and the full event schema.
@@ -294,7 +333,7 @@ sub-agents/spec-writer/
 ├── task_store.py         # In-memory + file-based task persistence with change listeners
 ├── events.py             # In-process event bus (history, subscribers, thread-safe publish)
 ├── dashboard/            # Static real-time dashboard (index.html, app.js, styles.css)
-├── tests/                # pytest suite (conftest.py, test_dashboard.py)
+├── tests/                # pytest suite (conftest.py, test_dashboard.py, dashboard_client_harness.mjs)
 ├── agentcore.yaml        # AgentCore project configuration
 ├── requirements.txt      # Runtime Python dependencies
 ├── requirements-dev.txt  # Test dependencies (pytest, httpx)
@@ -309,7 +348,7 @@ To run in development mode with auto-reload:
 
 ```bash
 export PYENV_VERSION=3.10.20
-uvicorn main:app --host 0.0.0.0 --port 8080 --reload
+uvicorn main:app --host 127.0.0.1 --port 8080 --reload
 ```
 
 To run the test suite (no AWS calls, Claude is stubbed):
@@ -321,7 +360,9 @@ python -m pytest tests/ -v
 ```
 
 The tests redirect task persistence to a temporary directory via `SPEC_WRITER_TASKS_DIR`, so
-they never write into `tasks/`.
+they never write into `tasks/`. One case shells out to `node tests/dashboard_client_harness.mjs`,
+which runs `dashboard/app.js` against stubbed browser globals to cover the client side
+de-duplication, reconnect merging and stage semantics; it is skipped when node is missing.
 
 ## Troubleshooting
 
@@ -329,5 +370,7 @@ they never write into `tasks/`.
 |-------|----------|
 | `ModuleNotFoundError: No module named 'fastapi'` | Run `pip install -r requirements.txt` |
 | `Connection refused on port 8080` | Ensure `start.sh` is running in another terminal |
+| `Connection refused from another machine` | The server binds `127.0.0.1` by default; export `SPEC_WRITER_HOST=0.0.0.0` (and set `SPEC_WRITER_DASHBOARD_TOKEN`) |
+| Dashboard stuck on 重连中 with HTTP 403 in the console | The browser origin is not loopback; add it to `SPEC_WRITER_ALLOWED_ORIGINS` |
 | `Task stuck in in_progress` | Check AWS credentials and Bedrock model access |
 | `Invalid doc_type error` | Use one of: `requirements_spec`, `user_stories`, `app_design` |
