@@ -65,7 +65,7 @@ export class AudioAidlcStack extends cdk.Stack {
         effect: iam.Effect.ALLOW,
         actions: ['bedrock:InvokeModelWithBidirectionalStream'],
         resources: [
-          'arn:aws:bedrock:us-east-1::foundation-model/amazon.nova-2-sonic-v1:0',
+          `arn:aws:bedrock:${cdk.Stack.of(this).region}::foundation-model/amazon.nova-2-sonic-v1:0`,
         ],
       }),
     );
@@ -100,7 +100,7 @@ export class AudioAidlcStack extends cdk.Stack {
       healthCheck: {
         command: [
           'CMD-SHELL',
-          'curl -f http://localhost:3001/health || exit 1',
+          'node -e "require(\'http\').get(\'http://localhost:3001/health\', r => process.exit(r.statusCode===200?0:1)).on(\'error\',()=>process.exit(1))"',
         ],
         interval: cdk.Duration.seconds(30),
         timeout: cdk.Duration.seconds(5),
@@ -176,12 +176,12 @@ export class AudioAidlcStack extends cdk.Stack {
       'Allow inbound HTTP from CloudFront only',
     );
 
-    // ─── Application Load Balancer (Internal) ──────────────────────────────────
+    // ─── Application Load Balancer (Internet-facing, restricted by SG) ────────
     const alb = new elbv2.ApplicationLoadBalancer(this, 'Alb', {
       vpc,
-      internetFacing: false,
+      internetFacing: true,
       securityGroup: albSecurityGroup,
-      vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+      vpcSubnets: { subnetType: ec2.SubnetType.PUBLIC },
     });
 
     const targetGroup = new elbv2.ApplicationTargetGroup(this, 'TargetGroup', {
@@ -237,6 +237,7 @@ export class AudioAidlcStack extends cdk.Stack {
     const albOrigin = new origins.HttpOrigin(alb.loadBalancerDnsName, {
       protocolPolicy: cloudfront.OriginProtocolPolicy.HTTP_ONLY,
       httpPort: 80,
+      readTimeout: cdk.Duration.seconds(180),
     });
 
     // Cache policy: no caching (dynamic application)
@@ -299,7 +300,7 @@ export class AudioAidlcStack extends cdk.Stack {
 
     new cdk.CfnOutput(this, 'AlbDnsName', {
       value: alb.loadBalancerDnsName,
-      description: 'Internal ALB DNS name (for debugging)',
+      description: 'Internet-facing ALB DNS name (restricted to CloudFront via SG)',
     });
 
     new cdk.CfnOutput(this, 'EcrRepositoryUri', {

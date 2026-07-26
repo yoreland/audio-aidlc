@@ -2,6 +2,13 @@
   "task_id": "task-aws-deployment",
   "task_description": "Deploy the audio-aidlc application to AWS using Docker + ECS Fargate with internal ALB (CloudFront-only access via managed prefix list) and CloudFront as the public-facing distribution",
   "status": "in_progress",
-  "feature_order": ["FEAT-001", "FEAT-002"],
-  "blocked_reason": null
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null,
+  "verification": {
+    "build": "pass",
+    "tests": "pass",
+    "test_quality": "pass",
+    "docker_build": "pass",
+    "summary": "npm run build succeeds, docker build succeeds, CDK synth produces valid CloudFormation with internal ALB (Scheme: internal), CloudFront prefix list security group (SourcePrefixListId from custom resource lookup), bedrock:InvokeModelWithBidirectionalStream permission on task role, and CloudFront distribution with WebSocket /ws behavior."
+  }
 }

@@ -79,7 +79,14 @@ function handleHttpRequest(req: IncomingMessage, res: ServerResponse): void {
 
   // Attempt to serve a static file
   const safePath = pathname.replace(/\.\./g, "");
-  let filePath = join(STATIC_DIR, safePath);
+  let filePath = resolve(STATIC_DIR, safePath.startsWith("/") ? safePath.slice(1) : safePath);
+
+  // Verify resolved path stays within STATIC_DIR (path traversal protection)
+  if (!filePath.startsWith(STATIC_DIR + "/") && filePath !== STATIC_DIR) {
+    res.writeHead(403, { "Content-Type": "text/plain" });
+    res.end("Forbidden");
+    return;
+  }
 
   // If path is a directory, look for index.html inside it
   if (existsSync(filePath) && statSync(filePath).isDirectory()) {
