@@ -1,0 +1,35 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Create step4-aidlc-tool-use.ts script that implements a persistent bidirectional stream with Nova 2 Sonic using text input (interactive:true) + tool use + silent audio background to simulate an AI-DLC Requirements Analysis multi-turn conversation. This is a dry-run script with fixed user messages. If the model asks follow-up questions between the planned turns, respond with 'ok' to keep the flow moving.",
+  "status": "completed",
+  "steps": [
+    "Create demo/src/step4-aidlc-tool-use.ts as a self-contained script (do NOT modify client.ts - this needs a completely different architecture from the single-turn pattern). This script uses the AWS SDK InvokeModelWithBidirectionalStreamCommand directly, similar to how client.ts does but with a persistent session.",
+    "Implement the persistent bidirectional stream setup using an async generator that yields events and concurrently processes responses. The key architecture: a shared event queue that the generator pulls from, allowing us to dynamically enqueue events (text inputs, tool results) from the response handler. Specifically: 1) sessionStart with inferenceConfig, 2) promptStart with toolConfiguration (3 tools: record_requirement, advance_stage, generate_spec) + audioOutputConfig + textOutputConfig + toolUseOutputConfig, 3) system prompt as TEXT/SYSTEM/interactive:false, 4) audio contentStart (AUDIO/USER/interactive:true) to open the audio stream",
+    "Implement silent audio streaming: after the audio contentStart, continuously enqueue silent audio chunks (1024 bytes of zeros, base64 encoded) at ~30ms intervals into the event queue. This runs as a background interval/loop throughout the session. The generator yields these as audioInput events to keep the bidirectional stream alive.",
+    "Implement text input sending: for each user turn, generate a new contentName (uuid), enqueue: contentStart (type TEXT, role USER, interactive true, textInputConfiguration with mediaType text/plain), textInput (with the message content), contentEnd. The 4 predefined Chinese messages plus potential 'ok' responses are sent sequentially.",
+    "Implement response processing: parse incoming events from the response stream concurrently. Handle: textOutput (accumulate assistant text per role), audioOutput (count chunks), toolUse event (capture toolName, toolUseId, content from the event), contentEnd with type=TOOL (trigger tool result flow), contentEnd with stopReason END_TURN (signal that a turn is complete so the next user message can be sent).",
+    "Implement tool use handling: when contentEnd type=TOOL is received after a toolUse event, execute the tool locally (record_requirement stores to an array, advance_stage logs the transition, generate_spec builds a markdown document from collected requirements), then enqueue the tool result sequence: contentStart with type TOOL, role TOOL, toolResultInputConfiguration (toolUseId, type TEXT, textInputConfiguration), then a toolResult event (promptName, contentName, content as JSON string), then contentEnd.",
+    "Implement the multi-turn conversation loop with a turn-complete signaling mechanism: send turn N text input, then wait (with timeout ~45s) for the model to respond with END_TURN. If the model finishes a turn, check if there are more scripted messages; if yes, send the next one. If the model seems to ask a question and expects more input (detected by END_TURN arriving without a tool call for early turns), send 'ok' as a follow-up to keep the flow going. Maximum of 2 'ok' responses per scripted turn before moving to next turn.",
+    "Implement session teardown: after all turns complete (or timeout), stop the silent audio loop, send audio contentEnd, promptEnd, sessionEnd via the event queue, then let the generator finish.",
+    "Save outputs: write all tool calls and conversation to output/step4-aidlc-session.json (include all turns with user input, assistant responses, and tool calls with their results). Write the generated requirements spec to output/step4-requirements-spec.md.",
+    "Add 'step4' script to package.json: \"step4\": \"tsx src/step4-aidlc-tool-use.ts\"",
+    "Print validation summary at the end: number of tool calls triggered, whether Chinese dialogue worked (check for CJK characters in assistant responses), list of requirements collected, and whether spec was generated."
+  ],
+  "acceptance_criteria": [
+    "npm run build succeeds (TypeScript compiles without errors)",
+    "npm run step4 executes and connects to Nova 2 Sonic successfully",
+    "The script sends 4 text inputs as USER with interactive:true",
+    "Tool calls (record_requirement, advance_stage, generate_spec) are triggered by the model and handled correctly",
+    "Tool results are sent back to the model using the correct TOOL contentStart + toolResult + contentEnd protocol",
+    "output/step4-aidlc-session.json is created with the full session log",
+    "output/step4-requirements-spec.md is created with generated requirements",
+    "The script prints a validation summary showing tool call count and success status"
+  ],
+  "verification": [
+    "Run `npm run build` in demo/ directory and confirm zero errors",
+    "Run `npm run step4` in demo/ directory and confirm it completes (may take 60-120 seconds for the full multi-turn conversation)"
+  ],
+  "blocked_reason": null,
+  "findings": "Script runs successfully against Nova 2 Sonic. 5 tool calls triggered across 4 turns (record_requirement x3, generate_spec x1, advance_stage x1). Chinese dialogue works. The model sometimes outputs {interrupted:true} markers in its text when new text input arrives while it is still speaking - this is expected behavior with the interactive audio+text pattern. The silent audio approach (1024 bytes of zeros at 30ms intervals) keeps the bidirectional stream alive correctly. Total runtime ~40 seconds."
+}

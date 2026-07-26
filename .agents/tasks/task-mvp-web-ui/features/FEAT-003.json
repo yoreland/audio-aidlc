@@ -1,0 +1,29 @@
+{
+  "id": "FEAT-003",
+  "type": "fix",
+  "description": "Address 4 v2 review issues: stale activeSpeaker ref, approval timeout, dual-path request_approval, silent reconnection exhaustion",
+  "status": "completed",
+  "steps": [
+    "Fix 1: Use useRef for activeSpeaker in App.tsx so the audio callback always sees the current speaker",
+    "Fix 2: Add 60-second server-side timeout in ws-handler that auto-rejects pending approval and notifies client",
+    "Fix 3: Add skipApproval flag parameter to executeTool for request_approval so the auto-approve is clearly guarded for test/non-WS paths",
+    "Fix 4: Add 'failed' connection state variant and manual reconnect button when max retries are exhausted"
+  ],
+  "acceptance_criteria": [
+    "activeSpeaker is tracked via useRef and updated synchronously before startRecording is called",
+    "Server auto-rejects approval after 60 seconds if client does not respond and sends an error/notification to the client",
+    "executeTool request_approval branch is clearly documented/guarded as fallback for non-WebSocket code paths",
+    "useWebSocket exposes a 'failed' connection state after max retries are exhausted",
+    "ConnectionStatus component renders a 'failed' state with a manual reconnect button",
+    "npm run build passes",
+    "npm test passes",
+    "npm run lint passes"
+  ],
+  "verification": [
+    "npm run build",
+    "npm test",
+    "npm run lint"
+  ],
+  "blocked_reason": null,
+  "findings": "All 4 v2 review issues addressed. activeSpeaker now uses useRef (updated synchronously before startRecording). Server approval has a 60s timeout that auto-rejects and sends error with code APPROVAL_TIMEOUT. executeTool request_approval has wsManaged option param - when true returns an error marker, when false/default auto-approves (for tests). useWebSocket now has a 'failed' state after max retries and exposes a reconnect() function. ConnectionStatus shows a Reconnect button in failed state. Tests increased from 26 to 29 (added 2 ConnectionStatus tests for failed state and 1 request_approval wsManaged test). Build, tests (29 passing), and lint all pass."
+}

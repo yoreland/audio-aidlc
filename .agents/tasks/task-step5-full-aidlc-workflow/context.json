@@ -1,0 +1,27 @@
+{
+  "project_type": "TypeScript Node.js demo - Nova 2 Sonic bidirectional streaming for AI-DLC workflow validation",
+  "language": "TypeScript",
+  "build_system": "npm with tsc for compilation, tsx for direct execution",
+  "test_framework": "No formal test framework - validation through script execution and output inspection",
+  "build_command": "cd /projects/sandbox/audio-aidlc/demo && npm run build",
+  "test_command": "cd /projects/sandbox/audio-aidlc/demo && npx tsx src/step5-full-aidlc-workflow.ts",
+  "verification_instructions": "1. Run npm run build to verify TypeScript compiles. 2. Run npm run step5 to execute the full AI-DLC workflow simulation. 3. Check output/ directory for generated files.",
+  "snapshot_or_generated_files": "output/ directory contains runtime-generated files (session logs, markdown docs). docs/research/step5-results/ is the documentation copy.",
+  "setup_instructions": "cd /projects/sandbox/audio-aidlc/demo && npm install (already done)",
+  "environment_constraints": "OPEN_INTERNET - full AWS API access. IAM role authenticated, region us-east-1. Model: amazon.nova-2-sonic-v1:0. Node.js v22.",
+  "contribution_requirements": "Add step5 script to package.json. Output files to output/ and docs/research/step5-results/.",
+  "key_patterns": "Step 4 architecture pattern: Single persistent bidirectional stream, EventQueue class for async event scheduling, silent audio chunks (1024 bytes zeros every 30ms) to keep stream alive, TEXT inputs with interactive:true + role USER, tool results with contentStart(TOOL, TOOL, toolResultInputConfiguration) -> toolResult -> contentEnd. Response timeout 45-60s per turn. Model may produce interrupted:true text that should be filtered.",
+  "relevant_files": [
+    "demo/src/step4-aidlc-tool-use.ts",
+    "demo/src/client.ts",
+    "demo/src/consts.ts",
+    "demo/src/types.ts",
+    "demo/package.json",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rules/core-workflow.md",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/inception/requirements-analysis.md",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/inception/user-stories.md",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/inception/application-design.md",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/common/question-format-guide.md"
+  ],
+  "directory_structure": "demo/src/ - TypeScript source files, demo/output/ - generated outputs, demo/audio/ - test audio files, docs/research/ - documented results"
+}

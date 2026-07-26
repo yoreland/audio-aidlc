@@ -1,0 +1,25 @@
+{
+  "id": "FEAT-001",
+  "type": "feat",
+  "description": "Create Dockerfile and modify server to serve static frontend files in production. The single container must serve both the Vite-built static web assets and the WebSocket backend on the same port.",
+  "status": "completed",
+  "steps": [
+    "Modify packages/server/src/index.ts to serve static files from packages/web/dist (or a relative path like ../web/dist that works in the Docker container). When a request comes in that is not /ws and not the health check, serve the corresponding static file. Use Node.js built-in fs/path or a simple static file handler. The health check endpoint at / should remain as-is OR be moved to /health, with / serving the index.html.",
+    "Create a Dockerfile at the project root that: (1) Uses node:22-slim as base, (2) Copies package.json and package-lock.json, (3) Runs npm ci --omit=dev to install production deps only (but needs dev deps for build), so use multi-stage: stage 1 builds everything, stage 2 copies only dist outputs and production node_modules, (4) Exposes port 3001, (5) Sets CMD to node packages/server/dist/index.js",
+    "Create a .dockerignore file to exclude node_modules, .git, demo/, .env, and other unnecessary files",
+    "Verify the Docker image builds successfully with docker build -t audio-aidlc:test ."
+  ],
+  "acceptance_criteria": [
+    "docker build -t audio-aidlc:test . completes successfully",
+    "docker run --rm -p 3001:3001 audio-aidlc:test starts and shows the server listening message (will warn about AWS credentials which is expected)",
+    "The server serves static HTML at / and WebSocket at /ws path",
+    "npm run build still works without changes to dev workflow"
+  ],
+  "verification": [
+    "Run npm run build and confirm it succeeds",
+    "Run docker build -t audio-aidlc:test . and confirm it succeeds",
+    "Run docker run --rm -d -p 3001:3001 --name audio-test audio-aidlc:test && sleep 2 && curl -s http://localhost:3001/ && docker stop audio-test to confirm the container starts and serves content"
+  ],
+  "blocked_reason": null,
+  "findings": "Docker build and run verified successfully. Container serves static web assets at root and WebSocket remains available. Health check at /health returns JSON. AWS credentials warning is expected in container without creds. import.meta.dirname used for resolving relative static dir path in the compiled JS."
+}
