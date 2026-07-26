@@ -2,7 +2,7 @@
 
 ## Intent Analysis
 
-- **Request Type**: SaaS CRM System
+- **Request Type**: SaaS CRM 系统
 - **Scope**: 中小企业
 - **Complexity**: 中等
 
@@ -25,14 +25,20 @@
 
 ## Non-Functional Requirements
 
-### NFR-nf1: 99.9% SLA 可用性
+### NFR-nf1: 99.9% SLA
 - **Priority**: 高
 
-### NFR-nf2: 支持 100 家企业客户
+### NFR-nf2: 实时响应
+- **Priority**: 高
+
+### NFR-nf3: 企业级安全
+- **Priority**: 高
+
+### NFR-nf4: 云部署
 - **Priority**: 高
 
 ## Summary
 
 - Functional requirements: 5
-- Non-functional requirements: 2
-- Generated at: 2026-07-26T05:35:35.143Z
+- Non-functional requirements: 4
+- Generated at: 2026-07-26T05:38:02.973Z
