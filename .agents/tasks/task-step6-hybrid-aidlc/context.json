@@ -1,0 +1,25 @@
+{
+  "project_type": "TypeScript Node.js demo app - Nova Sonic bidirectional streaming with AI-DLC workflow",
+  "language": "TypeScript",
+  "build_system": "npm + tsc (TypeScript compiler), tsx for runtime execution",
+  "test_framework": "No formal test framework - validation is done by running the demo scripts and checking output files",
+  "build_command": "cd /projects/sandbox/audio-aidlc/demo && npm run build",
+  "test_command": "cd /projects/sandbox/audio-aidlc/demo && npm run step6",
+  "verification_instructions": "1. Run npm run build to verify TypeScript compilation. 2. Run npm run step6 to execute the hybrid demo. 3. Check output/ directory for step6-*.md and step6-session.json files. 4. Verify Claude-generated docs are significantly more detailed than step5 outputs.",
+  "snapshot_or_generated_files": "output/step6-*.md and output/step6-session.json are generated at runtime. docs/research/step6-results/ contains copies.",
+  "setup_instructions": "cd /projects/sandbox/audio-aidlc/demo && npm install (already done, node_modules exists)",
+  "environment_constraints": "OPEN_INTERNET - full network access. AWS IAM role authenticated. Region us-east-1. Nova 2 Sonic model: amazon.nova-2-sonic-v1:0. Claude model: us.anthropic.claude-sonnet-4-6 via Bedrock InvokeModel.",
+  "contribution_requirements": "Follow existing step5 patterns. Output files go to output/ and docs/research/step6-results/. Add step6 script to package.json.",
+  "key_patterns": "EventQueue class for async event management, persistent bidirectional stream with silent audio loop, TEXT inputs with interactive:true for user messages, tool use with JSON schema definitions, tool result sending via TOOL role messages, scripted conversation turns with dynamic response logic, session state tracking (TurnLog, AidlcState), document generation from tool call args. Key difference for step6: tool handlers for generate_* tools call Claude Sonnet 4.6 via Bedrock InvokeModelCommand instead of simple string concatenation.",
+  "relevant_files": [
+    "demo/src/step5-full-aidlc-workflow.ts (base pattern to adapt)",
+    "demo/package.json (add step6 script)",
+    "demo/output/step5-requirements.md (baseline quality to compare)",
+    "demo/output/step5-user-stories.md (baseline quality to compare)",
+    "demo/output/step5-application-design.md (baseline quality to compare)",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/inception/requirements-analysis.md (AI-DLC standard format)",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/inception/user-stories.md (AI-DLC standard format)",
+    "/projects/sandbox/aidlc-ref/aidlc-rules/aws-aidlc-rule-details/inception/application-design.md (AI-DLC standard format)"
+  ],
+  "directory_structure": "demo/src/ - TypeScript source files (step1-5 + utilities), demo/output/ - runtime output, demo/audio/ - test audio files, docs/research/ - results from each step"
+}
