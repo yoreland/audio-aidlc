@@ -34,6 +34,14 @@ _lock = threading.Lock()
 # Listeners notified after every create/update, outside the lock
 _listeners: List[Callable[[str, Dict[str, Any]], None]] = []
 
+# Parsed tasks/*.json keyed by file name, so a repeated list_tasks() (every
+# dashboard connect and every reconnect refetch) does not re-read and re-parse
+# documents that have not changed. Entries are validated against (mtime, size) and
+# pruned to the files actually present on each scan, so the cache stays bounded by
+# the directory itself.
+_disk_cache: Dict[str, Dict[str, Any]] = {}
+_disk_cache_lock = threading.Lock()
+
 
 def register_listener(callback: Callable[[str, Dict[str, Any]], None]) -> None:
     """
@@ -203,22 +211,58 @@ def list_tasks() -> List[Dict[str, Any]]:
     except OSError:
         file_names = []
 
+    seen_files = set()
+
     for file_name in file_names:
         if not file_name.endswith(".json"):
             continue
+        seen_files.add(file_name)
         task_id = file_name[: -len(".json")]
         if task_id in merged:
             continue
-        try:
-            with open(os.path.join(TASKS_DIR, file_name), "r", encoding="utf-8") as f:
-                task = json.load(f)
-        except (OSError, ValueError):
-            # Ignore partially written or corrupted files
-            continue
+        task = _load_task_file(file_name)
         if isinstance(task, dict) and task.get("task_id"):
-            merged.setdefault(task["task_id"], task)
+            merged.setdefault(task["task_id"], task.copy())
+
+    with _disk_cache_lock:
+        for stale in [name for name in _disk_cache if name not in seen_files]:
+            del _disk_cache[stale]
 
     return sorted(merged.values(), key=lambda t: t.get("created_at") or 0)
+
+
+def _load_task_file(file_name: str) -> Optional[Dict[str, Any]]:
+    """
+    Read and parse one tasks/*.json, reusing the cached parse when it is unchanged.
+
+    Returns None for a missing, unreadable or corrupted file so a partially written
+    task can never break the listing.
+    """
+    path = os.path.join(TASKS_DIR, file_name)
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return None
+
+    fingerprint = (stat.st_mtime_ns, stat.st_size)
+    with _disk_cache_lock:
+        cached = _disk_cache.get(file_name)
+        if cached is not None and cached["fingerprint"] == fingerprint:
+            return cached["task"]
+
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            task = json.load(f)
+    except (OSError, ValueError):
+        # Ignore partially written or corrupted files
+        return None
+
+    if not isinstance(task, dict) or not task.get("task_id"):
+        return None
+
+    with _disk_cache_lock:
+        _disk_cache[file_name] = {"fingerprint": fingerprint, "task": task}
+    return task
 
 
 def public_view(task: Dict[str, Any]) -> Dict[str, Any]:

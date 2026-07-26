@@ -20,6 +20,15 @@
   var EVENT_LOG_LIMIT = 100;
   var ELAPSED_TICK_MS = 1000;
 
+  // A burst of dropped events produces one stream_gap notice per forwarded event,
+  // so the task refetch they trigger is coalesced instead of firing per notice.
+  var REFETCH_COALESCE_MS = 1500;
+
+  // Subprotocol used to carry the token on the WebSocket handshake, mirroring
+  // main.TOKEN_SUBPROTOCOL_PREFIX. Browsers cannot set headers on a handshake, and
+  // a subprotocol keeps the secret out of the URL the server logs.
+  var TOKEN_SUBPROTOCOL_PREFIX = "dashboard-token.";
+
   var STAGES = [
     { key: "workspace_detection", label: "工作区检测" },
     { key: "requirements_analysis", label: "需求分析" },
@@ -70,6 +79,8 @@
     eventTotal: 0,      // monotonic across reconnects, never reset
     seenSeqs: {},       // seq -> true, so a replayed snapshot event is not counted twice
     seenSeqOrder: [],
+    serverBootId: null, // identity of the serving process, see resetSeenSeqs()
+    snapshotReceived: false,
     droppedTotal: 0,    // events the server dropped for this client (backpressure)
     selectedTaskId: null,
     connection: "connecting"
@@ -79,7 +90,55 @@
   var backoffIndex = 0;
   var pingTimer = null;
   var reconnectTimer = null;
+  var refetchTimer = null;
   var closedByUnload = false;
+
+  // --- Token ---
+  // Optional shared secret (SPEC_WRITER_DASHBOARD_TOKEN on the server). The page is
+  // opened as /dashboard/?token=... and the value is kept in sessionStorage so a
+  // reload or an in-page navigation does not need it in the URL again.
+
+  var TOKEN_STORAGE_KEY = "specWriterDashboardToken";
+
+  function storedToken() {
+    try {
+      return (window.sessionStorage && window.sessionStorage.getItem(TOKEN_STORAGE_KEY)) || "";
+    } catch (err) {
+      return "";
+    }
+  }
+
+  function rememberToken(token) {
+    try {
+      if (window.sessionStorage) window.sessionStorage.setItem(TOKEN_STORAGE_KEY, token);
+    } catch (err) {
+      // Private mode or a disabled storage: the query string still works.
+    }
+  }
+
+  function readToken() {
+    var fromQuery = "";
+    var search = (location.search || "").replace(/^\?/, "");
+    search.split("&").forEach(function (pair) {
+      var parts = pair.split("=");
+      if (decodeURIComponent(parts[0] || "") === "token") {
+        fromQuery = decodeURIComponent((parts[1] || "").replace(/\+/g, " "));
+      }
+    });
+    if (fromQuery) {
+      rememberToken(fromQuery);
+      return fromQuery;
+    }
+    return storedToken();
+  }
+
+  var dashboardToken = readToken();
+
+  function authHeaders(extra) {
+    var headers = extra || {};
+    if (dashboardToken) headers["X-Dashboard-Token"] = dashboardToken;
+    return headers;
+  }
 
   // --- DOM references ---
 
@@ -391,6 +450,25 @@
     });
   }
 
+  function resetSeenSeqs() {
+    state.seenSeqs = {};
+    state.seenSeqOrder = [];
+  }
+
+  function trackServerIdentity(server) {
+    // `seq` is a per-process counter that restarts at 1 when the sub-agent does
+    // (a crash, a --reload, a code change mid-demo). Without forgetting the old
+    // numbers every live event after a restart would look like a duplicate of a
+    // replayed one and the page would freeze until a manual reload.
+    var bootId = (server && server.boot_id) || null;
+    if (!bootId) return;
+    if (state.serverBootId !== null && state.serverBootId !== bootId) {
+      resetSeenSeqs();
+      state.workflow = { current_stage: null, stage_history: [], event_count: 0 };
+    }
+    state.serverBootId = bootId;
+  }
+
   function markSeen(seq) {
     if (!seq) return false;              // snapshot/pong carry seq 0
     if (state.seenSeqs[seq]) return true;
@@ -404,11 +482,17 @@
   }
 
   function insertEvent(event) {
-    // Keep the log ordered by seq: a worker-thread publish is deferred one loop
-    // iteration, so arrival order can lag the sequence numbers.
+    // Per-connection messages (stream_gap, pong) carry seq 0 because they are not
+    // bus events. Ordering those by seq would sort them past every real event to
+    // the tail of the log, where the length cap removes them immediately, which is
+    // exactly the case a gap notice exists for. They go to the head by arrival.
     var index = 0;
-    while (index < state.events.length && (state.events[index].seq || 0) > (event.seq || 0)) {
-      index++;
+    if (event.seq) {
+      // Bus events keep the log ordered by seq: a worker-thread publish is deferred
+      // one loop iteration, so arrival order can lag the sequence numbers.
+      while (index < state.events.length && (state.events[index].seq || 0) > event.seq) {
+        index++;
+      }
     }
     state.events.splice(index, 0, event);
     if (state.events.length > EVENT_LOG_LIMIT) {
@@ -423,6 +507,10 @@
 
   function applySnapshot(message) {
     var data = message.data || {};
+    // Done first: a restarted server reissues sequence numbers, so the seen-seq
+    // window has to be cleared before this snapshot's events are de-duplicated.
+    trackServerIdentity(data.server);
+
     // Tasks are merged, not replaced: upsertTask keeps the newer updated_at.
     (data.tasks || []).forEach(upsertTask);
     state.workflow = data.workflow || { current_stage: null, stage_history: [], event_count: 0 };
@@ -433,6 +521,7 @@
       state.eventTotal += 1;             // monotonic, never rolls back
     });
 
+    state.snapshotReceived = true;
     if (data.server) {
       el.serverInfo.textContent = data.server.service + " v" + data.server.version;
     }
@@ -459,10 +548,12 @@
         break;
       case "stream_gap":
         // Backpressure discarded events for this client: show the discontinuity
-        // instead of leaving a silent hole, and refetch the task list.
+        // instead of leaving a silent hole, and refetch the task list. The refetch
+        // is coalesced because a drop burst produces one notice per forwarded event
+        // and every /tasks call scans the whole task directory on the server.
         state.droppedTotal += (message.data && message.data.dropped) || 0;
         pushEvent(message);
-        refetchTasks();
+        scheduleRefetchTasks();
         break;
       case "pong":
         // Keep-alive reply, not worth logging.
@@ -481,8 +572,25 @@
     // A new orchestrator session starts from a clean timeline, mirroring the
     // server side reset in main._record_workflow_event.
     if (data.event_type === "session_start") {
-      state.workflow = { current_stage: null, stage_history: [], event_count: 0 };
+      state.workflow = {
+        current_stage: null,
+        stage_history: [],
+        event_count: 0,
+        session_id: data.session_id || null
+      };
     }
+
+    // An event the server tagged as belonging to another, concurrent orchestrator
+    // run stays in the log but must not move this session's timeline.
+    if (data.foreign_session) return;
+    if (
+      data.session_id &&
+      state.workflow.session_id &&
+      data.session_id !== state.workflow.session_id
+    ) {
+      return;
+    }
+    if (data.session_id) state.workflow.session_id = data.session_id;
 
     state.workflow.event_count = (state.workflow.event_count || 0) + 1;
 
@@ -509,8 +617,16 @@
 
   // --- HTTP calls ---
 
+  function scheduleRefetchTasks() {
+    if (refetchTimer !== null) return;
+    refetchTimer = setTimeout(function () {
+      refetchTimer = null;
+      refetchTasks();
+    }, REFETCH_COALESCE_MS);
+  }
+
   function refetchTasks() {
-    fetch("/tasks", { headers: { Accept: "application/json" } })
+    fetch("/tasks", { headers: authHeaders({ Accept: "application/json" }) })
       .then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
         return response.json();
@@ -525,6 +641,7 @@
       })
       .catch(function (err) {
         console.warn("refetch /tasks failed:", err);
+        noteAuthFailure(err);
       });
   }
 
@@ -533,7 +650,9 @@
     el.previewTitle.textContent = docTypeLabel(task && task.doc_type) + " - 加载中...";
     el.previewBody.innerHTML = "<p class=\"empty\">正在获取文档...</p>";
 
-    fetch("/tasks/" + encodeURIComponent(taskId), { headers: { Accept: "application/json" } })
+    fetch("/tasks/" + encodeURIComponent(taskId), {
+      headers: authHeaders({ Accept: "application/json" })
+    })
       .then(function (response) {
         if (!response.ok) throw new Error("HTTP " + response.status);
         return response.json();
@@ -557,6 +676,20 @@
 
   function wsUrl() {
     return location.origin.replace(/^http/, "ws") + "/ws";
+  }
+
+  function wsProtocols() {
+    // Empty list means "no subprotocol", which is what an unauthenticated
+    // localhost server expects.
+    return dashboardToken ? [TOKEN_SUBPROTOCOL_PREFIX + dashboardToken] : [];
+  }
+
+  function noteAuthFailure(reason) {
+    // The server closes a rejected handshake with 1008 and answers HTTP 401 on the
+    // REST endpoints. Without a hint the page would just cycle 重连中 forever.
+    el.serverInfo.textContent = dashboardToken
+      ? "认证失败: 令牌被拒绝 (" + String(reason || "1008") + ")"
+      : "认证失败: 需要令牌，请使用 /dashboard/?token=<SPEC_WRITER_DASHBOARD_TOKEN>";
   }
 
   function setConnection(next) {
@@ -600,7 +733,7 @@
     setConnection(wasReconnect ? "reconnecting" : "connecting");
 
     try {
-      socket = new WebSocket(wsUrl());
+      socket = new WebSocket(wsUrl(), wsProtocols());
     } catch (err) {
       console.warn("websocket construction failed:", err);
       scheduleReconnect();
@@ -634,11 +767,15 @@
       }
     };
 
-    socket.onclose = function () {
+    socket.onclose = function (event) {
       stopPing();
       socket = null;
       if (closedByUnload) return;
       setConnection("disconnected");
+      // A handshake the server refused (bad token, foreign Origin) never delivers a
+      // snapshot; browsers report it as a plain 1006 close after an HTTP 403. Say so
+      // instead of letting the backoff loop cycle 重连中 with no explanation.
+      if (!state.snapshotReceived) noteAuthFailure((event && event.code) || "");
       scheduleReconnect();
     };
 

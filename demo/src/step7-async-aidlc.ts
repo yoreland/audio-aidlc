@@ -68,6 +68,15 @@ interface DispatchedTask {
 
 const dispatchedTasks = new Map<string, DispatchedTask>();
 
+// Shared secret expected by the sub-agent when SPEC_WRITER_DASHBOARD_TOKEN is set
+// there, which is mandatory whenever it does not bind loopback. Every request this
+// file makes to the sub-agent carries it; unset means the default localhost flow.
+const SUB_AGENT_TOKEN = (process.env.SPEC_WRITER_DASHBOARD_TOKEN || "").trim();
+
+function subAgentHeaders(extra: Record<string, string> = {}): Record<string, string> {
+  return SUB_AGENT_TOKEN ? { ...extra, "X-Dashboard-Token": SUB_AGENT_TOKEN } : extra;
+}
+
 interface DispatchResult {
   taskId: string;
   status: string;
@@ -81,7 +90,7 @@ async function dispatchToSubAgent(docType: string, context: string, taskId: stri
   try {
     const response = await fetch(`${SUB_AGENT_URL}/tasks`, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: subAgentHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({ doc_type: docType, context, task_id: taskId }),
     });
 
@@ -130,7 +139,9 @@ async function checkTaskStatus(taskId: string): Promise<TaskStatusResult> {
   console.log(`    [SUB-AGENT] Checking status for task ${taskId}...`);
 
   try {
-    const response = await fetch(`${SUB_AGENT_URL}/tasks/${taskId}`);
+    const response = await fetch(`${SUB_AGENT_URL}/tasks/${taskId}`, {
+      headers: subAgentHeaders(),
+    });
 
     if (!response.ok) {
       const errorText = await response.text();
@@ -194,7 +205,7 @@ function publishWorkflowEvent(
   try {
     fetch(DASHBOARD_URL, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: subAgentHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         event_type: eventType,
         stage,
@@ -1895,10 +1906,16 @@ function printValidationSummary(): void {
   console.log(`   Events published: ${dashboardEventsPublished}`);
   console.log(`   Events failed: ${dashboardEventsFailed}`);
   console.log(`   Dashboard reachable: ${dashboardEventsPublished > 0 ? "YES" : "NO"}`);
+  console.log(`   Dashboard token: ${SUB_AGENT_TOKEN ? "SET (X-Dashboard-Token 已发送)" : "未设置"}`);
   if (dashboardTotal > 0 && dashboardEventsPublished === 0) {
-    console.log("   Note: Sub-Agent 未运行，事件发布已静默失败（音频流不受影响）");
+    console.log("   Note: Sub-Agent 未运行或拒绝了请求，事件发布已静默失败（音频流不受影响）");
+    if (!SUB_AGENT_TOKEN) {
+      console.log("   Hint: 若 Sub-Agent 设置了 SPEC_WRITER_DASHBOARD_TOKEN，请在本进程导出同一个值");
+    }
   }
-  console.log(`   Dashboard URL: ${SUB_AGENT_URL}/dashboard/`);
+  console.log(
+    `   Dashboard URL: ${SUB_AGENT_URL}/dashboard/${SUB_AGENT_TOKEN ? "?token=<SPEC_WRITER_DASHBOARD_TOKEN>" : ""}`
+  );
   console.log("");
 
   // Overall assessment
