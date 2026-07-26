@@ -7,12 +7,26 @@ the AI-DLC standard.
 """
 
 import json
+import os
 import boto3
+from botocore.config import Config
 from typing import Optional
 
 # AWS Bedrock configuration
-REGION = "us-east-1"
+REGION = os.getenv("AWS_REGION") or os.getenv("AWS_DEFAULT_REGION") or "us-east-1"
 CLAUDE_MODEL_ID = "us.anthropic.claude-sonnet-4-6"
+
+# A full spec document is up to 8192 output tokens, which regularly takes several
+# minutes. botocore's default 60s read timeout aborts such a call mid-flight and
+# then retries it, so generation would fail (or silently duplicate work) under any
+# realistic load. Streaming keeps data flowing so the read timeout applies per
+# chunk rather than to the whole generation, and the explicit timeouts below give
+# the first chunk room to arrive.
+BEDROCK_CLIENT_CONFIG = Config(
+    connect_timeout=10,
+    read_timeout=300,
+    retries={"max_attempts": 3, "mode": "standard"},
+)
 
 # System prompts ported from step6-hybrid-aidlc.ts
 
@@ -101,8 +115,10 @@ SYSTEM_PROMPTS = {
 
 
 def _get_bedrock_client():
-    """Create a Bedrock Runtime client."""
-    return boto3.client("bedrock-runtime", region_name=REGION)
+    """Create a Bedrock Runtime client tuned for long-running generations."""
+    return boto3.client(
+        "bedrock-runtime", region_name=REGION, config=BEDROCK_CLIENT_CONFIG
+    )
 
 
 def generate_spec(doc_type: str, context: str) -> str:
@@ -145,20 +161,29 @@ def generate_spec(doc_type: str, context: str) -> str:
         ],
     })
 
-    response = client.invoke_model(
+    response = client.invoke_model_with_response_stream(
         modelId=CLAUDE_MODEL_ID,
         contentType="application/json",
         accept="application/json",
         body=request_body,
     )
 
-    response_body = json.loads(response["body"].read())
-
-    # Extract text from Claude's response
-    content_blocks = response_body.get("content", [])
+    # Reassemble the streamed text deltas into the full document. Only text blocks
+    # are collected; tool-use blocks are not requested by these prompts.
     text_parts = []
-    for block in content_blocks:
-        if block.get("type") == "text":
-            text_parts.append(block["text"])
+    for event in response["body"]:
+        chunk = event.get("chunk")
+        if not chunk:
+            continue
+        payload = json.loads(chunk["bytes"])
+        payload_type = payload.get("type")
+        if payload_type == "content_block_delta":
+            delta = payload.get("delta") or {}
+            if delta.get("type") == "text_delta":
+                text_parts.append(delta.get("text", ""))
+        elif payload_type == "content_block_start":
+            block = payload.get("content_block") or {}
+            if block.get("type") == "text" and block.get("text"):
+                text_parts.append(block["text"])
 
-    return "\n".join(text_parts)
+    return "".join(text_parts)
