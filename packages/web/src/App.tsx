@@ -1,5 +1,6 @@
 import { useWebSocket } from "./hooks/useWebSocket.js";
 import { useAudioRecorder } from "./hooks/useAudioRecorder.js";
+import { useAudioPlayer } from "./hooks/useAudioPlayer.js";
 import { PushToTalkButton } from "./components/PushToTalkButton.js";
 import { MeetingDisplay } from "./components/MeetingDisplay.js";
 import { TranscriptPanel } from "./components/TranscriptPanel.js";
@@ -7,6 +8,8 @@ import { ConnectionStatus } from "./components/ConnectionStatus.js";
 import { useState, useCallback, useRef } from "react";
 
 export default function App() {
+  const { playChunk, stop: stopAudio, resume: resumeAudio } = useAudioPlayer(24000);
+
   const {
     connectionState,
     workflowState,
@@ -18,7 +21,7 @@ export default function App() {
     startSession,
     endSession,
     reconnect,
-  } = useWebSocket();
+  } = useWebSocket({ onAudioOutput: playChunk });
   const [textInput, setTextInput] = useState("");
   // Use a ref for activeSpeaker so the audio callback always sees the current value
   // without waiting for a React re-render cycle.
@@ -37,6 +40,17 @@ export default function App() {
   const { startRecording, stopRecording } = useAudioRecorder({
     onAudioChunk: handleAudioChunk,
   });
+
+  const handleStartSession = useCallback(() => {
+    // Resume AudioContext on user gesture to comply with browser autoplay policy
+    resumeAudio();
+    startSession();
+  }, [startSession, resumeAudio]);
+
+  const handleEndSession = useCallback(() => {
+    endSession();
+    stopAudio();
+  }, [endSession, stopAudio]);
 
   const handleRecordingStart = useCallback(
     (speaker: string) => {
@@ -102,14 +116,14 @@ export default function App() {
           {/* Session Controls */}
           <div className="flex gap-2">
             <button
-              onClick={startSession}
+              onClick={handleStartSession}
               disabled={connectionState !== "connected"}
               className="flex-1 px-4 py-2 bg-green-600 hover:bg-green-700 disabled:bg-gray-600 disabled:cursor-not-allowed rounded-lg text-sm font-medium transition-colors"
             >
               Start Session
             </button>
             <button
-              onClick={endSession}
+              onClick={handleEndSession}
               disabled={connectionState !== "connected"}
               className="flex-1 px-4 py-2 bg-red-600 hover:bg-red-700 disabled:bg-gray-600 disabled:cursor-not-allowed rounded-lg text-sm font-medium transition-colors"
             >

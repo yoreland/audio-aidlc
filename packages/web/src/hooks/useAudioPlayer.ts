@@ -54,5 +54,12 @@ export function useAudioPlayer(sampleRate = 24000) {
     }
   }, []);
 
-  return { playChunk, stop };
+  const resume = useCallback(() => {
+    const ctx = getContext();
+    if (ctx.state === "suspended") {
+      ctx.resume();
+    }
+  }, [getContext]);
+
+  return { playChunk, stop, resume };
 }

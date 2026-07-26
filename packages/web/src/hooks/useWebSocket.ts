@@ -20,7 +20,11 @@ export interface PendingApproval {
   summary: string;
 }
 
-export function useWebSocket() {
+export interface UseWebSocketOptions {
+  onAudioOutput?: (base64Pcm: string) => void;
+}
+
+export function useWebSocket(options: UseWebSocketOptions = {}) {
   const [connectionState, setConnectionState] = useState<ConnectionState>("disconnected");
   const [workflowState, setWorkflowState] = useState<WorkflowStateSnapshot | null>(null);
   const [transcript, setTranscript] = useState<TranscriptEntry[]>([]);
@@ -28,6 +32,8 @@ export function useWebSocket() {
   const wsRef = useRef<WebSocket | null>(null);
   const reconnectTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const reconnectAttemptsRef = useRef(0);
+  const onAudioOutputRef = useRef(options.onAudioOutput);
+  onAudioOutputRef.current = options.onAudioOutput;
 
   const MAX_RECONNECT_ATTEMPTS = 10;
   const BASE_RECONNECT_DELAY_MS = 1000;
@@ -165,6 +171,12 @@ export function useWebSocket() {
             timestamp: Date.now(),
           },
         ]);
+        break;
+
+      case "audio-output":
+        if (onAudioOutputRef.current) {
+          onAudioOutputRef.current(msg.data);
+        }
         break;
 
       case "approval-request":
