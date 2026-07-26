@@ -1,0 +1,28 @@
+{
+  "project_type": "TypeScript Nova Sonic demo + Python FastAPI sub-agent",
+  "language": "TypeScript (demo/) and Python (sub-agents/spec-writer/)",
+  "build_system": "npm (demo), pip (sub-agents/spec-writer). No Makefile.",
+  "test_framework": "pytest with httpx TestClient (sub-agents/spec-writer/tests/). No TypeScript tests.",
+  "build_command": "cd demo && npx tsc --noEmit",
+  "test_command": "cd sub-agents/spec-writer && pip install -r requirements-dev.txt -q && pytest tests/ -v",
+  "verification_instructions": "1. cd demo && npm install && npx tsc --noEmit (TypeScript type-check). 2. cd sub-agents/spec-writer && pytest tests/ -v (all 31+ tests pass). 3. Verify new approval endpoints respond correctly via test cases.",
+  "snapshot_or_generated_files": null,
+  "setup_instructions": "cd demo && npm install. cd sub-agents/spec-writer && pip install -r requirements-dev.txt",
+  "environment_constraints": "OPEN_INTERNET network mode. AWS credentials needed for live run only (not for type-check or pytest). Sub-agent port 8080.",
+  "contribution_requirements": "Continue on branch feat/async-spec-writer-mvp. No new separate services - add approval endpoints to existing sub-agents/spec-writer/. Dashboard updates via existing WebSocket.",
+  "key_patterns": "1. TypeScript: ESM modules, tsx runner, Nova Sonic bidirectional streaming pattern (EventQueue). 2. Python: FastAPI with pydantic models, task_store with threading Lock, events.py EventBus with per-subscriber asyncio.Queue, dashboard as static files served by FastAPI. 3. Tests: monkeypatch generate_spec, use TestClient with websocket_connect.",
+  "relevant_files": [
+    "demo/src/step7-async-aidlc.ts",
+    "sub-agents/spec-writer/main.py",
+    "sub-agents/spec-writer/task_store.py",
+    "sub-agents/spec-writer/events.py",
+    "sub-agents/spec-writer/dashboard/app.js",
+    "sub-agents/spec-writer/dashboard/index.html",
+    "sub-agents/spec-writer/dashboard/styles.css",
+    "sub-agents/spec-writer/tests/conftest.py",
+    "sub-agents/spec-writer/tests/test_dashboard.py",
+    "demo/package.json",
+    "demo/tsconfig.json"
+  ],
+  "directory_structure": "demo/src/ - TypeScript step files. sub-agents/spec-writer/ - Python FastAPI service with dashboard/, tests/, tasks/. docs/research/ - architecture docs."
+}

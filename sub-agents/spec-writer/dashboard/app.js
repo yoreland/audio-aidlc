@@ -51,12 +51,20 @@
     failed: "失败"
   };
 
+  var APPROVAL_STATUS_LABELS = {
+    approved: "已批准",
+    rejected: "已驳回",
+    pending_approval: "待审批"
+  };
+
   var EVENT_LABELS = {
     snapshot: "快照",
     task_created: "任务创建",
     task_updated: "任务更新",
     task_completed: "任务完成",
     task_failed: "任务失败",
+    task_approved: "任务批准",
+    task_rejected: "任务驳回",
     workflow_event: "工作流",
     stream_gap: "事件丢失",
     pong: "心跳"
@@ -346,11 +354,34 @@
         ? "<div class=\"task-error\">错误: " + escapeHtml(task.error) + "</div>"
         : "";
 
+      // Approval badge
+      var approvalBadge = "";
+      if (task.approval_status === "approved") {
+        approvalBadge = "<span class=\"badge\" data-approval=\"approved\">已批准</span>";
+      } else if (task.approval_status === "rejected") {
+        approvalBadge = "<span class=\"badge\" data-approval=\"rejected\">已驳回</span>";
+      }
+
+      // Rejection reason display
+      var rejectionRow = "";
+      if (task.approval_status === "rejected" && task.rejection_reason) {
+        rejectionRow = "<div class=\"task-rejection\">驳回原因: " + escapeHtml(task.rejection_reason) + "</div>";
+      }
+
+      // Approval buttons: show for completed tasks with no approval decision yet
+      var approvalButtons = "";
+      if (status === "completed" && (!task.approval_status || task.approval_status === "pending_approval")) {
+        approvalButtons =
+          "<button type=\"button\" class=\"btn-approve\" data-approve-task=\"" + escapeHtml(task.task_id) + "\">批准</button>" +
+          "<button type=\"button\" class=\"btn-reject\" data-reject-task=\"" + escapeHtml(task.task_id) + "\">驳回</button>";
+      }
+
       return "<article class=\"task-card\" data-status=\"" + escapeHtml(status) + "\">" +
         "<div class=\"task-head\">" +
           "<span class=\"task-doc-type\">" + escapeHtml(docTypeLabel(task.doc_type)) + "</span>" +
           "<span class=\"badge\" data-status=\"" + escapeHtml(status) + "\">" +
             escapeHtml(statusLabel(status)) + "</span>" +
+          approvalBadge +
         "</div>" +
         "<div class=\"task-meta\">" +
           "<span class=\"task-id\" title=\"" + escapeHtml(task.task_id) + "\">" +
@@ -361,9 +392,11 @@
           "<span>上下文 " + escapeHtml(String(task.context_length || 0)) + " 字符</span>" +
         "</div>" +
         errorRow +
+        rejectionRow +
         "<div class=\"task-actions\">" +
           "<button type=\"button\" data-view-task=\"" + escapeHtml(task.task_id) + "\"" +
             (canView ? "" : " disabled") + ">查看文档</button>" +
+          approvalButtons +
         "</div>" +
       "</article>";
     }).join("");
@@ -537,6 +570,8 @@
       case "task_updated":
       case "task_completed":
       case "task_failed":
+      case "task_approved":
+      case "task_rejected":
         upsertTask(message.data);
         pushEvent(message);
         renderTasks();
@@ -672,6 +707,58 @@
       });
   }
 
+  // --- Approval API calls ---
+
+  function approveTask(taskId) {
+    fetch("/tasks/" + encodeURIComponent(taskId) + "/approve", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({})
+    })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (payload) {
+        upsertTask({
+          task_id: taskId,
+          approval_status: payload.approval_status,
+          updated_at: payload.updated_at
+        });
+        renderTasks();
+      })
+      .catch(function (err) {
+        console.warn("approve failed:", err);
+      });
+  }
+
+  function promptRejectTask(taskId) {
+    var reason = prompt("请输入驳回原因 (可选):");
+    if (reason === null) return; // user cancelled
+
+    fetch("/tasks/" + encodeURIComponent(taskId) + "/reject", {
+      method: "POST",
+      headers: authHeaders({ "Content-Type": "application/json" }),
+      body: JSON.stringify({ rejection_reason: reason || null })
+    })
+      .then(function (response) {
+        if (!response.ok) throw new Error("HTTP " + response.status);
+        return response.json();
+      })
+      .then(function (payload) {
+        upsertTask({
+          task_id: taskId,
+          approval_status: payload.approval_status,
+          rejection_reason: payload.rejection_reason,
+          updated_at: payload.updated_at
+        });
+        renderTasks();
+      })
+      .catch(function (err) {
+        console.warn("reject failed:", err);
+      });
+  }
+
   // --- WebSocket lifecycle ---
 
   function wsUrl() {
@@ -792,6 +879,14 @@
     if (!target || !target.getAttribute) return;
     var taskId = target.getAttribute("data-view-task");
     if (taskId) showDocument(taskId);
+
+    // Approve button
+    var approveId = target.getAttribute("data-approve-task");
+    if (approveId) approveTask(approveId);
+
+    // Reject button
+    var rejectId = target.getAttribute("data-reject-task");
+    if (rejectId) promptRejectTask(rejectId);
   });
 
   window.addEventListener("beforeunload", function () {

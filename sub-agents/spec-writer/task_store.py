@@ -98,6 +98,10 @@ def create_task(task_id: str, doc_type: str, context: str) -> Dict[str, Any]:
         "created_at": time.time(),
         "updated_at": time.time(),
         "completed_at": None,
+        "approval_status": None,
+        "rejection_reason": None,
+        "approved_at": None,
+        "rejected_at": None,
     }
 
     with _lock:
@@ -265,6 +269,91 @@ def _load_task_file(file_name: str) -> Optional[Dict[str, Any]]:
     return task
 
 
+def approve_task(task_id: str) -> Dict[str, Any]:
+    """
+    Mark a task as approved.
+
+    Args:
+        task_id: The task to approve.
+
+    Returns:
+        The updated task dict.
+
+    Raises:
+        KeyError: If task_id does not exist.
+        ValueError: If task is not in a completed state.
+    """
+    with _lock:
+        task = _tasks.get(task_id)
+        if task is None:
+            file_path = _task_file_path(task_id)
+            if os.path.exists(file_path):
+                with open(file_path, "r", encoding="utf-8") as f:
+                    task = json.load(f)
+                _tasks[task_id] = task
+            else:
+                raise KeyError(f"Task {task_id} not found")
+
+        if task.get("status") != "completed":
+            raise ValueError(f"Task {task_id} is not completed (status={task.get('status')})")
+
+        task["approval_status"] = "approved"
+        task["approved_at"] = time.time()
+        task["rejected_at"] = None
+        task["rejection_reason"] = None
+        task["updated_at"] = time.time()
+
+        _tasks[task_id] = task
+        _persist_task(task)
+        snapshot = task.copy()
+
+    _notify("task_approval_updated", snapshot)
+    return task
+
+
+def reject_task(task_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
+    """
+    Mark a task as rejected with an optional rejection reason.
+
+    Args:
+        task_id: The task to reject.
+        reason: Optional reason for rejection.
+
+    Returns:
+        The updated task dict.
+
+    Raises:
+        KeyError: If task_id does not exist.
+        ValueError: If task is not in a completed state.
+    """
+    with _lock:
+        task = _tasks.get(task_id)
+        if task is None:
+            file_path = _task_file_path(task_id)
+            if os.path.exists(file_path):
+                with open(file_path, "r", encoding="utf-8") as f:
+                    task = json.load(f)
+                _tasks[task_id] = task
+            else:
+                raise KeyError(f"Task {task_id} not found")
+
+        if task.get("status") != "completed":
+            raise ValueError(f"Task {task_id} is not completed (status={task.get('status')})")
+
+        task["approval_status"] = "rejected"
+        task["rejection_reason"] = reason
+        task["rejected_at"] = time.time()
+        task["approved_at"] = None
+        task["updated_at"] = time.time()
+
+        _tasks[task_id] = task
+        _persist_task(task)
+        snapshot = task.copy()
+
+    _notify("task_approval_updated", snapshot)
+    return task
+
+
 def public_view(task: Dict[str, Any]) -> Dict[str, Any]:
     """
     Build a dashboard-safe view of a task.
@@ -283,6 +372,8 @@ def public_view(task: Dict[str, Any]) -> Dict[str, Any]:
         "created_at": task.get("created_at"),
         "updated_at": task.get("updated_at"),
         "completed_at": task.get("completed_at"),
+        "approval_status": task.get("approval_status"),
+        "rejection_reason": task.get("rejection_reason"),
         "result_length": len(result) if result else 0,
         "context_length": len(context) if context else 0,
         "result_preview": result[:PREVIEW_LIMIT] if result else None,

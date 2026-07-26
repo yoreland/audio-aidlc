@@ -402,3 +402,57 @@ button:disabled {
   color: var(--text-dim);
   word-break: break-all;
 }
+
+/* Approval buttons */
+
+.btn-approve {
+  border-color: var(--done);
+  color: var(--done);
+  margin-left: 8px;
+}
+
+.btn-approve:hover:not(:disabled) {
+  background: rgba(62, 207, 142, 0.15);
+}
+
+.btn-reject {
+  border-color: var(--failed);
+  color: var(--failed);
+  margin-left: 4px;
+}
+
+.btn-reject:hover:not(:disabled) {
+  background: rgba(255, 107, 107, 0.15);
+}
+
+/* Approval badges */
+
+.badge[data-approval="approved"] {
+  background: var(--done);
+  color: #10131b;
+}
+
+.badge[data-approval="rejected"] {
+  background: var(--failed);
+  color: #fff;
+}
+
+.badge[data-approval="pending_approval"] {
+  background: var(--progress);
+  color: #10131b;
+}
+
+/* Rejection reason */
+
+.task-rejection {
+  margin-top: 6px;
+  color: var(--failed);
+  font-size: 12px;
+  word-break: break-word;
+  font-style: italic;
+}
+
+/* Event log approval event colors */
+
+.event-log li[data-type="task_approved"] .ev-type { color: var(--done); }
+.event-log li[data-type="task_rejected"] .ev-type { color: var(--failed); }

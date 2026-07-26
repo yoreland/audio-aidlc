@@ -1,0 +1,7 @@
+{
+  "task_id": "task-parallel-dispatch-and-approval",
+  "task_description": "Implement MVP roadmap steps 3 (parallel sub-agent dispatch) and 4 (human verify/approve flow) for the Meeting Room audio AI-DLC system. Add approval endpoints to spec-writer, update dashboard with approve/reject UI, and create step8 TypeScript orchestrator with parallel dispatch.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001"],
+  "blocked_reason": null
+}

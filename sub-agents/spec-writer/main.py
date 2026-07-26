@@ -32,6 +32,8 @@ from task_store import (
     list_tasks,
     public_view,
     register_listener,
+    approve_task,
+    reject_task,
 )
 
 logger = logging.getLogger(__name__)
@@ -346,6 +348,14 @@ def _publish_task_event(event_kind: str, task: Dict[str, Any]) -> None:
         bus.publish("task_created", view)
         return
 
+    if event_kind == "task_approval_updated":
+        approval_status = task.get("approval_status")
+        if approval_status == "approved":
+            bus.publish("task_approved", view)
+        elif approval_status == "rejected":
+            bus.publish("task_rejected", view)
+        return
+
     if event_kind == "task_updated":
         bus.publish("task_updated", view)
         status = task.get("status")
@@ -447,6 +457,8 @@ class TaskStatusResponse(BaseModel):
     created_at: Optional[float] = None
     updated_at: Optional[float] = None
     completed_at: Optional[float] = None
+    approval_status: Optional[str] = None
+    rejection_reason: Optional[str] = None
 
 
 class TaskSummary(BaseModel):
@@ -458,6 +470,8 @@ class TaskSummary(BaseModel):
     created_at: Optional[float] = None
     updated_at: Optional[float] = None
     completed_at: Optional[float] = None
+    approval_status: Optional[str] = None
+    rejection_reason: Optional[str] = None
     result_length: int = 0
     context_length: int = 0
     result_preview: Optional[str] = None
@@ -621,6 +635,182 @@ async def get_task_status(
         created_at=task.get("created_at"),
         updated_at=task.get("updated_at"),
         completed_at=task.get("completed_at"),
+        approval_status=task.get("approval_status"),
+        rejection_reason=task.get("rejection_reason"),
+    )
+
+
+# --- Approval / Rejection / Regeneration Endpoints ---
+
+
+class ApproveRequest(BaseModel):
+    """Request body for approving a task."""
+    pass
+
+
+class RejectRequest(BaseModel):
+    """Request body for rejecting a task."""
+    rejection_reason: Optional[str] = Field(
+        default=None,
+        description="Reason for rejection",
+    )
+    instructions: Optional[str] = Field(
+        default=None,
+        description="Instructions for regeneration",
+    )
+
+
+class RegenerateRequest(BaseModel):
+    """Request body for regenerating a rejected task."""
+    instructions: Optional[str] = Field(
+        default=None,
+        description="Additional instructions for the regeneration",
+    )
+
+
+class RegenerateResponse(BaseModel):
+    """Response for task regeneration."""
+    new_task_id: str
+    original_task_id: str
+    status: str
+    message: str
+
+
+@app.post("/tasks/{task_id}/approve", response_model=TaskStatusResponse)
+async def approve_task_endpoint(
+    task_id: str,
+    request: ApproveRequest = ApproveRequest(),
+    x_dashboard_token: Optional[str] = Header(default=None),
+) -> TaskStatusResponse:
+    """
+    Approve a completed task.
+
+    Sets approval_status to 'approved' and broadcasts the event via WebSocket.
+    """
+    _require_token(x_dashboard_token)
+
+    task = get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if task.get("status") != "completed":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only completed tasks can be approved (current status: {task.get('status')})",
+        )
+
+    try:
+        updated = approve_task(task_id)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return TaskStatusResponse(
+        task_id=updated["task_id"],
+        status=updated["status"],
+        doc_type=updated.get("doc_type"),
+        result=updated.get("result"),
+        error=updated.get("error"),
+        created_at=updated.get("created_at"),
+        updated_at=updated.get("updated_at"),
+        completed_at=updated.get("completed_at"),
+        approval_status=updated.get("approval_status"),
+        rejection_reason=updated.get("rejection_reason"),
+    )
+
+
+@app.post("/tasks/{task_id}/reject", response_model=TaskStatusResponse)
+async def reject_task_endpoint(
+    task_id: str,
+    request: RejectRequest = RejectRequest(),
+    x_dashboard_token: Optional[str] = Header(default=None),
+) -> TaskStatusResponse:
+    """
+    Reject a completed task with an optional reason.
+
+    Sets approval_status to 'rejected' and broadcasts the event via WebSocket.
+    """
+    _require_token(x_dashboard_token)
+
+    task = get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if task.get("status") != "completed":
+        raise HTTPException(
+            status_code=400,
+            detail=f"Only completed tasks can be rejected (current status: {task.get('status')})",
+        )
+
+    try:
+        updated = reject_task(task_id, reason=request.rejection_reason)
+    except (KeyError, ValueError) as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+    return TaskStatusResponse(
+        task_id=updated["task_id"],
+        status=updated["status"],
+        doc_type=updated.get("doc_type"),
+        result=updated.get("result"),
+        error=updated.get("error"),
+        created_at=updated.get("created_at"),
+        updated_at=updated.get("updated_at"),
+        completed_at=updated.get("completed_at"),
+        approval_status=updated.get("approval_status"),
+        rejection_reason=updated.get("rejection_reason"),
+    )
+
+
+@app.post("/tasks/{task_id}/regenerate", response_model=RegenerateResponse)
+async def regenerate_task_endpoint(
+    task_id: str,
+    request: RegenerateRequest = RegenerateRequest(),
+    x_dashboard_token: Optional[str] = Header(default=None),
+) -> RegenerateResponse:
+    """
+    Regenerate a rejected task with optional additional instructions.
+
+    Creates a new task with the same doc_type and enhanced context (original
+    context + rejection_reason + new instructions), dispatches generation in
+    background, and returns the new task_id.
+    """
+    _require_token(x_dashboard_token)
+
+    task = get_task(task_id)
+    if task is None:
+        raise HTTPException(status_code=404, detail=f"Task {task_id} not found")
+
+    if task.get("approval_status") != "rejected":
+        raise HTTPException(
+            status_code=400,
+            detail="Only rejected tasks can be regenerated",
+        )
+
+    # Build enhanced context
+    original_context = task.get("context") or ""
+    doc_type = task.get("doc_type") or "requirements_spec"
+    rejection_reason = task.get("rejection_reason") or ""
+
+    enhanced_context = original_context
+    if rejection_reason:
+        enhanced_context += f"\n\n## Rejection Feedback\n{rejection_reason}"
+    if request.instructions:
+        enhanced_context += f"\n\n## Additional Instructions\n{request.instructions}"
+
+    # Create new task
+    new_task_id = str(uuid.uuid4())
+    create_task(new_task_id, doc_type, enhanced_context)
+
+    # Dispatch background generation
+    loop = asyncio.get_running_loop()
+    loop.run_in_executor(
+        None, _run_generation_in_background, new_task_id, doc_type, enhanced_context
+    )
+
+    return RegenerateResponse(
+        new_task_id=new_task_id,
+        original_task_id=task_id,
+        status="dispatched",
+        message=f"Regeneration dispatched for {doc_type} with enhanced context",
     )
 
 
