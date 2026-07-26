@@ -915,14 +915,30 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
         else if (tracked.docType === "application_design") applicationDesignDoc = statusResult.result || "";
       }
 
-      console.log(`    [TOOL] get_task_result: task=${taskId} completed (${(statusResult.result || "").length} chars)`);
+      const fullResult = statusResult.result || "(empty result)";
+      const fullLength = fullResult.length;
+
+      // Truncate large results to avoid exceeding Nova Sonic tool-result size limits.
+      // The full document is persisted on disk in the sub-agent's tasks/ directory.
+      const MAX_TOOL_RESULT_LENGTH = 24000;
+      let resultForToolResponse = fullResult;
+      let truncated = false;
+      if (fullResult.length > MAX_TOOL_RESULT_LENGTH) {
+        resultForToolResponse = fullResult.slice(0, MAX_TOOL_RESULT_LENGTH);
+        truncated = true;
+      }
+
+      console.log(`    [TOOL] get_task_result: task=${taskId} completed (${fullLength} chars${truncated ? ", truncated to " + MAX_TOOL_RESULT_LENGTH : ""})`);
       return JSON.stringify({
         success: true,
         task_id: taskId,
         status: "completed",
-        result: statusResult.result || "(empty result)",
-        message: "文档生成已完成",
-        document_length: (statusResult.result || "").length,
+        result: resultForToolResponse,
+        truncated,
+        message: truncated
+          ? `文档生成已完成 (结果已截断为 ${MAX_TOOL_RESULT_LENGTH} 字符，完整文档已保存至服务端磁盘 tasks/${taskId}.json)`
+          : "文档生成已完成",
+        document_length: fullLength,
       });
     }
 
