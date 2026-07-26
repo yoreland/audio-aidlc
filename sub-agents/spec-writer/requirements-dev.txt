@@ -1,0 +1,4 @@
+# Development/test-only dependencies (runtime deps live in requirements.txt)
+-r requirements.txt
+pytest
+httpx

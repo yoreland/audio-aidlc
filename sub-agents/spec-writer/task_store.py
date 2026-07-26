@@ -7,21 +7,53 @@ in the tasks/ directory for durability across restarts.
 Thread-safety: A threading.Lock protects all mutations to the shared _tasks dict
 since background generation runs in a ThreadPoolExecutor while the async event
 loop reads the same state concurrently.
+
+The storage directory defaults to tasks/ next to this module and can be
+overridden with the SPEC_WRITER_TASKS_DIR environment variable (used by tests so
+they never write into the runtime directory).
 """
 
 import json
 import os
 import threading
 import time
-from typing import Optional, Dict, Any
+from typing import Optional, Dict, Any, List, Callable
 
-TASKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tasks")
+_DEFAULT_TASKS_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tasks")
+TASKS_DIR = os.environ.get("SPEC_WRITER_TASKS_DIR") or _DEFAULT_TASKS_DIR
+
+# Maximum number of characters of a generated document exposed as a preview
+PREVIEW_LIMIT = 2000
 
 # In-memory cache
 _tasks: Dict[str, Dict[str, Any]] = {}
 
 # Lock for thread-safe access to _tasks and disk persistence
 _lock = threading.Lock()
+
+# Listeners notified after every create/update, outside the lock
+_listeners: List[Callable[[str, Dict[str, Any]], None]] = []
+
+
+def register_listener(callback: Callable[[str, Dict[str, Any]], None]) -> None:
+    """
+    Register a callback invoked as callback(event_kind, task_snapshot).
+
+    event_kind is 'task_created' or 'task_updated'. Callbacks run after the
+    internal lock has been released and exceptions are swallowed so a broken
+    listener can never break task persistence.
+    """
+    _listeners.append(callback)
+
+
+def _notify(event_kind: str, task: Dict[str, Any]) -> None:
+    """Fan a task change out to every registered listener."""
+    for callback in list(_listeners):
+        try:
+            callback(event_kind, task)
+        except Exception:
+            # Listeners are best-effort; never let one break the task store.
+            pass
 
 
 def _ensure_tasks_dir() -> None:
@@ -63,6 +95,9 @@ def create_task(task_id: str, doc_type: str, context: str) -> Dict[str, Any]:
     with _lock:
         _tasks[task_id] = task
         _persist_task(task)
+        snapshot = task.copy()
+
+    _notify("task_created", snapshot)
     return task
 
 
@@ -113,6 +148,9 @@ def update_task(
 
         _tasks[task_id] = task
         _persist_task(task)
+        snapshot = task.copy()
+
+    _notify("task_updated", snapshot)
     return task
 
 
@@ -140,6 +178,61 @@ def get_task(task_id: str) -> Optional[Dict[str, Any]]:
             return task.copy()
 
     return None
+
+
+def list_tasks() -> List[Dict[str, Any]]:
+    """
+    List every known task, merging the in-memory cache with tasks/*.json on disk.
+
+    Returns:
+        Copies of the task dicts sorted by created_at ascending.
+    """
+    with _lock:
+        merged: Dict[str, Dict[str, Any]] = {
+            task_id: task.copy() for task_id, task in _tasks.items()
+        }
+
+        if os.path.isdir(TASKS_DIR):
+            for file_name in os.listdir(TASKS_DIR):
+                if not file_name.endswith(".json"):
+                    continue
+                task_id = file_name[: -len(".json")]
+                if task_id in merged:
+                    continue
+                try:
+                    with open(os.path.join(TASKS_DIR, file_name), "r", encoding="utf-8") as f:
+                        task = json.load(f)
+                except (OSError, ValueError):
+                    # Ignore partially written or corrupted files
+                    continue
+                if isinstance(task, dict) and task.get("task_id"):
+                    merged[task["task_id"]] = task
+
+    return sorted(merged.values(), key=lambda t: t.get("created_at") or 0)
+
+
+def public_view(task: Dict[str, Any]) -> Dict[str, Any]:
+    """
+    Build a dashboard-safe view of a task.
+
+    Strips the potentially huge `context` input and the full `result` document,
+    exposing only their lengths plus a short preview of the result.
+    """
+    result = task.get("result")
+    context = task.get("context")
+
+    return {
+        "task_id": task.get("task_id"),
+        "doc_type": task.get("doc_type"),
+        "status": task.get("status"),
+        "error": task.get("error"),
+        "created_at": task.get("created_at"),
+        "updated_at": task.get("updated_at"),
+        "completed_at": task.get("completed_at"),
+        "result_length": len(result) if result else 0,
+        "context_length": len(context) if context else 0,
+        "result_preview": result[:PREVIEW_LIMIT] if result else None,
+    }
 
 
 def _persist_task(task: Dict[str, Any]) -> None:
