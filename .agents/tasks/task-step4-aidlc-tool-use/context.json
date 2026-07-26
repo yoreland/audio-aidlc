@@ -1,0 +1,23 @@
+{
+  "project_type": "TypeScript Node.js demo project for Nova Sonic bidirectional streaming",
+  "language": "TypeScript",
+  "build_system": "tsc (TypeScript compiler), tsx for runtime execution",
+  "test_framework": "No formal test framework; scripts are run directly and validated by console output",
+  "build_command": "npm run build",
+  "test_command": "npm run step4",
+  "verification_instructions": "1. Run npm run build to ensure TypeScript compiles. 2. Run npm run step4 to execute the script against AWS Nova 2 Sonic. 3. Check output/step4-aidlc-session.json and output/step4-requirements-spec.md for expected content.",
+  "snapshot_or_generated_files": "output/ directory contains generated artifacts from runs. Not checked in as fixtures.",
+  "setup_instructions": "cd demo && npm install (already done)",
+  "environment_constraints": "OPEN_INTERNET - full AWS API access. IAM role authenticated. Region us-east-1. No pyaudio/microphone needed since this is text-only input with silent audio background.",
+  "contribution_requirements": "Follow existing patterns in src/ directory. Use tsx for running scripts. Add script entry to package.json.",
+  "key_patterns": "1. Existing client.ts only supports single-turn audio (runSingleTurn method). 2. For step4 we need a new persistent stream architecture: session stays open, silent audio keeps flowing, text inputs sent as USER with interactive:true, tool use handled via TOOL contentStart + toolResult + contentEnd. 3. Python reference shows: TEXT_CONTENT_START_EVENT_INTERACTIVE with interactive:true for USER text input. 4. Tool use flow: receive toolUse event -> send TOOL_CONTENT_START_EVENT (with toolUseId in toolResultInputConfiguration) -> send toolResult event -> send contentEnd. 5. The audio stream (AUDIO contentStart + continuous silent chunks) must be open before any text input. 6. Each text input uses a new contentName (uuid). 7. Model ID: amazon.nova-2-sonic-v1:0",
+  "relevant_files": [
+    "demo/src/client.ts",
+    "demo/src/types.ts",
+    "demo/src/consts.ts",
+    "demo/src/step1-chinese-test.ts",
+    "demo/src/step3-multi-role.ts",
+    "demo/package.json"
+  ],
+  "directory_structure": "demo/src/ - TypeScript source files (client, types, consts, step scripts). demo/output/ - generated output files. demo/audio/ - audio input files. demo/dist/ - compiled JS output."
+}
