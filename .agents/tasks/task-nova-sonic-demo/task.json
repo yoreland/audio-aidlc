@@ -1,0 +1,7 @@
+{
+  "task_id": "task-nova-sonic-demo",
+  "task_description": "Build three progressive demo scripts in demo/ that validate Nova Sonic bidirectional streaming: Step 1 (single-turn audio input with audio+text output), Step 2 (multi-turn with progressive meeting minutes markdown), Step 3 (multi-turn with 2 human roles + meeting minutes).",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003"],
+  "blocked_reason": null
+}
