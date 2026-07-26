@@ -34,6 +34,23 @@ const testPhrases: TestPhrase[] = [
     filename: "simple-greeting.raw",
     text: "Hello, how are you today? Can you tell me about the weather?",
   },
+  // Multi-turn meeting conversation (Step 2)
+  {
+    filename: "turn-1-agenda.raw",
+    text: "Good morning everyone. Today we need to discuss three things: the API redesign, the testing strategy, and the release schedule for version 2.0.",
+  },
+  {
+    filename: "turn-2-api.raw",
+    text: "For the API redesign, I propose we switch to a REST-first approach with GraphQL as an optional layer. This would simplify our client SDKs.",
+  },
+  {
+    filename: "turn-3-testing.raw",
+    text: "Regarding testing, we should implement integration tests using containers. Bob will own the test infrastructure and Alice will write the acceptance criteria.",
+  },
+  {
+    filename: "turn-4-schedule.raw",
+    text: "Let's target the end of Q3 for the beta release. We'll need two weeks for the API migration and one week for testing. Any concerns?",
+  },
 ];
 
 console.log("Generating test audio files using AWS Polly...\n");

@@ -1,0 +1,26 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Implement Step 2: Multi-turn conversation that progressively builds a meeting minutes markdown document. Each turn sends audio, gets a response, and the system prompt instructs Nova Sonic to maintain and refine meeting minutes as a markdown spec.",
+  "status": "in_progress",
+  "steps": [
+    "Generate additional test audio files for multi-turn conversation using Polly. Create 3-4 sequential meeting utterances: (1) Opening/agenda setting, (2) Discussion point about architecture decisions, (3) Action items and assignments, (4) Summary/closing. Save as demo/audio/turn-1.raw, turn-2.raw, etc.",
+    "Create demo/src/step2-multi-turn.ts that implements multi-turn conversation: For each turn, start a new prompt within the same session (or a new session if the protocol requires it). After each response, accumulate the transcript and use a system prompt that instructs Nova Sonic to act as a meeting facilitator generating meeting minutes. The system prompt should say something like: 'You are a meeting facilitator. After each participant speaks, update and output the meeting minutes in markdown format. Include: attendees, agenda items discussed, key decisions, and action items.'",
+    "After all turns complete, save the accumulated meeting minutes markdown to output/step2-meeting-minutes.md",
+    "Also save the full transcript to output/step2-transcription.txt and audio responses to output/step2-audio-turn-N.raw",
+    "Run step2 and verify multi-turn works: each turn gets a response, and the final output includes a progressively built meeting minutes document"
+  ],
+  "acceptance_criteria": [
+    "Step2 successfully sends multiple audio turns to Nova Sonic",
+    "Each turn receives both text and audio responses",
+    "The text responses show progressive meeting minutes building (markdown format)",
+    "output/step2-meeting-minutes.md is produced with structured meeting content",
+    "output/step2-transcription.txt contains the full multi-turn transcript",
+    "The script handles session management correctly across multiple turns"
+  ],
+  "verification": [
+    "Run `cd /projects/sandbox/audio-aidlc/demo && npm run step2` to validate multi-turn conversation with progressive meeting minutes generation"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
