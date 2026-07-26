@@ -11,6 +11,7 @@
     "step3": "tsx src/step3-multi-role.ts",
     "step4": "tsx src/step4-aidlc-tool-use.ts",
     "step5": "tsx src/step5-full-aidlc-workflow.ts",
+    "step6": "tsx src/step6-hybrid-aidlc.ts",
     "generate-audio": "tsx src/generate-test-audio.ts"
   },
   "dependencies": {

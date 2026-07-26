@@ -1,0 +1,7 @@
+{
+  "task_id": "task-step6-hybrid-aidlc",
+  "task_description": "Create step6-hybrid-aidlc.ts that validates hybrid architecture: Nova 2 Sonic as orchestrator + Claude Sonnet 4.6 as spec generation engine. Tool handlers for generate_*_spec call Claude via Bedrock to produce AI-DLC standard quality spec documents instead of simple string concatenation.",
+  "status": "in_progress",
+  "feature_order": ["FEAT-001", "FEAT-002"],
+  "blocked_reason": null
+}

@@ -1,0 +1,29 @@
+{
+  "id": "FEAT-002",
+  "type": "feat",
+  "description": "Run step6 demo, copy results to docs/research/step6-results/, and verify output quality is significantly better than step5 baseline.",
+  "status": "pending",
+  "steps": [
+    "Run 'cd /projects/sandbox/audio-aidlc/demo && npm run step6' to execute the hybrid architecture demo",
+    "Verify output files are created: output/step6-session.json, output/step6-requirements.md, output/step6-user-stories.md, output/step6-application-design.md, output/step6-aidlc-state.md, output/step6-audit.md",
+    "Copy results to docs/research/step6-results/ directory",
+    "Compare step6 output quality against step5 baseline: requirements.md should have detailed intent analysis, rich descriptions, priorities and acceptance criteria (vs step5's one-line items). user-stories.md should have INVEST-compliant stories with detailed acceptance criteria (vs step5's minimal 3-item criteria). application-design.md should have detailed component/service/dependency design (vs step5's empty doc).",
+    "Create a quality comparison report in docs/research/step6-results/README.md documenting improvements"
+  ],
+  "acceptance_criteria": [
+    "npm run step6 completes successfully (exit code 0)",
+    "All 6 output files exist in output/ directory with step6 prefix",
+    "Results are copied to docs/research/step6-results/",
+    "step6-requirements.md contains detailed intent analysis section, functional requirements with descriptions (not just titles), non-functional requirements with details",
+    "step6-user-stories.md contains personas with goals/pain points AND user stories with multiple detailed acceptance criteria",
+    "step6-application-design.md contains components, services, and dependency information (not empty)",
+    "README.md in step6-results documents the quality comparison"
+  ],
+  "verification": [
+    "Check output files exist: ls /projects/sandbox/audio-aidlc/demo/output/step6-*",
+    "Check docs directory: ls /projects/sandbox/audio-aidlc/docs/research/step6-results/",
+    "Verify requirements doc has substance: wc -l output/step6-requirements.md should be significantly more than step5's 30 lines"
+  ],
+  "blocked_reason": null,
+  "findings": ""
+}
