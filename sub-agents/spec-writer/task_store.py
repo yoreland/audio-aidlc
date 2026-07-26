@@ -184,6 +184,12 @@ def list_tasks() -> List[Dict[str, Any]]:
     """
     List every known task, merging the in-memory cache with tasks/*.json on disk.
 
+    The lock is held only long enough to copy the in-memory cache. The directory
+    listing and every json.load happen outside it, so a large tasks/ directory can
+    never block the generation worker's update_task(). Callers on the asyncio event
+    loop should still hand this to a thread (asyncio.to_thread) because the disk
+    reads themselves are blocking.
+
     Returns:
         Copies of the task dicts sorted by created_at ascending.
     """
@@ -192,21 +198,25 @@ def list_tasks() -> List[Dict[str, Any]]:
             task_id: task.copy() for task_id, task in _tasks.items()
         }
 
-        if os.path.isdir(TASKS_DIR):
-            for file_name in os.listdir(TASKS_DIR):
-                if not file_name.endswith(".json"):
-                    continue
-                task_id = file_name[: -len(".json")]
-                if task_id in merged:
-                    continue
-                try:
-                    with open(os.path.join(TASKS_DIR, file_name), "r", encoding="utf-8") as f:
-                        task = json.load(f)
-                except (OSError, ValueError):
-                    # Ignore partially written or corrupted files
-                    continue
-                if isinstance(task, dict) and task.get("task_id"):
-                    merged[task["task_id"]] = task
+    try:
+        file_names = os.listdir(TASKS_DIR) if os.path.isdir(TASKS_DIR) else []
+    except OSError:
+        file_names = []
+
+    for file_name in file_names:
+        if not file_name.endswith(".json"):
+            continue
+        task_id = file_name[: -len(".json")]
+        if task_id in merged:
+            continue
+        try:
+            with open(os.path.join(TASKS_DIR, file_name), "r", encoding="utf-8") as f:
+                task = json.load(f)
+        except (OSError, ValueError):
+            # Ignore partially written or corrupted files
+            continue
+        if isinstance(task, dict) and task.get("task_id"):
+            merged.setdefault(task["task_id"], task)
 
     return sorted(merged.values(), key=lambda t: t.get("created_at") or 0)
 

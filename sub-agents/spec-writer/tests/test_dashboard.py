@@ -4,6 +4,7 @@ Tests for the real-time dashboard backbone: event bus, /ws, /events, /tasks.
 generate_spec is always monkeypatched so no test performs a live Bedrock call.
 """
 
+import os
 import time
 
 import pytest
@@ -221,7 +222,7 @@ def test_two_clients_receive_same_event(client):
         assert second.receive_json()["type"] == "snapshot"
 
         response = client.post(
-            "/events", json={"event_type": "approval_granted", "stage": "design"}
+            "/events", json={"event_type": "approval_requested", "stage": "design"}
         )
         assert response.status_code == 200
         seq = response.json()["seq"]
@@ -272,11 +273,349 @@ def test_full_subscriber_queue_drops_oldest(spec_app):
             assert queue.qsize() == events.QUEUE_LIMIT
             first = queue.get_nowait()
             assert first["data"]["index"] == 5
+            # The discarded events are counted so /ws can report the gap
+            assert events.bus.drops(queue) == 5
         finally:
             events.bus.unsubscribe(queue)
 
     asyncio.run(scenario())
     assert events.bus.subscriber_count() == 0
+    assert events.bus.drops(object()) == 0
+
+
+def test_only_stage_advancing_events_move_the_stage(client):
+    """A state_updated naming an earlier stage must not rewind the timeline."""
+    client.post("/events", json={"event_type": "stage_advance", "stage": "user_stories"})
+    client.post(
+        "/events",
+        json={"event_type": "state_updated", "stage": "requirements_analysis"},
+    )
+    client.post(
+        "/events",
+        json={"event_type": "ask_questions", "stage": "requirements_analysis"},
+    )
+
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+
+    assert workflow["current_stage"] == "user_stories"
+    assert [entry["stage"] for entry in workflow["stage_history"]] == ["user_stories"]
+    assert workflow["event_count"] == 3
+    assert workflow["last_event"]["event_type"] == "ask_questions"
+
+    # A later stage_advance still moves it
+    client.post("/events", json={"event_type": "stage_advance", "stage": "application_design"})
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+    assert workflow["current_stage"] == "application_design"
+    assert [entry["stage"] for entry in workflow["stage_history"]] == [
+        "user_stories",
+        "application_design",
+    ]
+
+
+def test_first_event_bootstraps_the_stage(client):
+    """With no stage yet, any stage-bearing event may set the initial stage."""
+    client.post("/events", json={"event_type": "state_updated", "stage": "requirements_analysis"})
+
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+
+    assert workflow["current_stage"] == "requirements_analysis"
+
+
+def test_session_start_resets_the_workflow_snapshot(client):
+    """A second orchestrator run must not inherit the previous session's state."""
+    client.post(
+        "/events",
+        json={
+            "event_type": "stage_advance",
+            "stage": "user_stories",
+            "detail": {"session_id": "session-one"},
+        },
+    )
+    client.post(
+        "/events",
+        json={"event_type": "session_end", "detail": {"session_id": "session-one"}},
+    )
+
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+    assert workflow["current_stage"] == "user_stories"
+    assert workflow["event_count"] == 2
+    assert workflow["session_id"] == "session-one"
+
+    client.post(
+        "/events",
+        json={"event_type": "session_start", "detail": {"session_id": "session-two"}},
+    )
+
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+    assert workflow["session_id"] == "session-two"
+    assert workflow["current_stage"] is None
+    assert workflow["stage_history"] == []
+    assert workflow["event_count"] == 1
+    assert workflow["counters"] == {"session_start": 1}
+
+
+def test_new_session_id_resets_even_without_session_start(client):
+    client.post(
+        "/events",
+        json={
+            "event_type": "stage_advance",
+            "stage": "user_stories",
+            "detail": {"session_id": "run-a"},
+        },
+    )
+    client.post(
+        "/events",
+        json={"event_type": "user_input", "detail": {"session_id": "run-b"}},
+    )
+
+    with client.websocket_connect("/ws") as ws:
+        workflow = ws.receive_json()["data"]["workflow"]
+
+    assert workflow["session_id"] == "run-b"
+    assert workflow["current_stage"] is None
+    assert workflow["event_count"] == 1
+
+
+def test_counters_keyspace_is_capped(client, main_module):
+    """An untrusted publisher must not be able to grow the counters forever."""
+    limit = main_module.WORKFLOW_COUNTER_LIMIT
+    for index in range(limit + 10):
+        response = client.post("/events", json={"event_type": f"spam_{index}"})
+        assert response.status_code == 200
+
+    workflow = main_module._workflow_snapshot()
+    counters = workflow["counters"]
+    # `limit` distinct event types plus the single overflow bucket, nothing more
+    assert len(counters) == limit + 1
+    assert counters[main_module.COUNTER_OVERFLOW_KEY] == 10
+    assert workflow["event_count"] == limit + 10
+
+
+def test_oversized_event_payload_rejected(client, main_module):
+    big_detail = {"text": "x" * (main_module.EVENT_DETAIL_MAX_CHARS + 1)}
+    response = client.post("/events", json={"event_type": "user_input", "detail": big_detail})
+    assert response.status_code == 413
+    assert str(main_module.EVENT_DETAIL_MAX_CHARS) in response.json()["detail"]
+
+    long_type = client.post("/events", json={"event_type": "e" * 200})
+    assert long_type.status_code == 400
+
+    long_stage = client.post(
+        "/events", json={"event_type": "stage_advance", "stage": "s" * 200}
+    )
+    assert long_stage.status_code == 400
+
+    # Nothing was recorded for any of the rejected requests
+    assert main_module._workflow_snapshot()["event_count"] == 0
+
+
+def test_websocket_rejects_foreign_origin(client):
+    """WebSockets bypass the same-origin policy, so Origin is checked explicitly."""
+    from starlette.websockets import WebSocketDisconnect
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws", headers={"origin": "http://evil.example"}) as ws:
+            ws.receive_json()
+
+
+def test_websocket_accepts_loopback_origin(client):
+    with client.websocket_connect(
+        "/ws", headers={"origin": "http://localhost:8080"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+    with client.websocket_connect(
+        "/ws", headers={"origin": "http://127.0.0.1:8080"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_allowlisted_origin_is_accepted(client, main_module, monkeypatch):
+    monkeypatch.setattr(
+        main_module, "EXTRA_ALLOWED_ORIGINS", frozenset({"https://ops.example"})
+    )
+    with client.websocket_connect(
+        "/ws", headers={"origin": "https://ops.example"}
+    ) as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_dashboard_token_is_enforced_when_configured(client, main_module, monkeypatch):
+    from starlette.websockets import WebSocketDisconnect
+
+    monkeypatch.setattr(main_module, "DASHBOARD_TOKEN", "s3cret")
+
+    assert client.post("/events", json={"event_type": "stage_advance"}).status_code == 401
+    accepted = client.post(
+        "/events",
+        json={"event_type": "stage_advance"},
+        headers={"X-Dashboard-Token": "s3cret"},
+    )
+    assert accepted.status_code == 200
+
+    with pytest.raises(WebSocketDisconnect):
+        with client.websocket_connect("/ws") as ws:
+            ws.receive_json()
+
+    with client.websocket_connect("/ws?token=s3cret") as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+
+
+def test_subscriber_is_released_on_disconnect(client, spec_app):
+    bus = spec_app["events"].bus
+
+    with client.websocket_connect("/ws") as ws:
+        assert ws.receive_json()["type"] == "snapshot"
+        assert bus.subscriber_count() == 1
+
+    # The finally branch of the handler must unsubscribe, otherwise every browser
+    # reload would leak a queue that publish() keeps filling.
+    for _ in range(100):
+        if bus.subscriber_count() == 0:
+            break
+        time.sleep(0.02)
+    assert bus.subscriber_count() == 0
+
+
+def test_event_published_during_snapshot_is_not_delivered_twice(
+    client, main_module, monkeypatch
+):
+    """
+    The subscription is registered before the snapshot history is read, so an
+    event landing in that window is both replayed and queued. The handler must
+    drop the queued copy using the snapshot high-water mark.
+    """
+    bus = main_module.bus
+    real_list_tasks = main_module.list_tasks
+
+    def racing_list_tasks():
+        # Runs in the snapshot's worker thread, i.e. exactly inside the window
+        # between bus.subscribe() and bus.history().
+        bus.publish("workflow_event", {"event_type": "raced", "stage": None})
+        return real_list_tasks()
+
+    monkeypatch.setattr(main_module, "list_tasks", racing_list_tasks)
+
+    with client.websocket_connect("/ws") as ws:
+        snapshot = ws.receive_json()
+        assert snapshot["type"] == "snapshot"
+        replayed = snapshot["data"]["events"]
+        assert [event["data"]["event_type"] for event in replayed] == ["raced"]
+        assert snapshot["data"]["last_seq"] == replayed[-1]["seq"]
+
+        monkeypatch.setattr(main_module, "list_tasks", real_list_tasks)
+        client.post("/events", json={"event_type": "after_snapshot"})
+
+        message = ws.receive_json()
+
+    # Without the high-water filter this would be the replayed "raced" event again
+    assert message["type"] == "workflow_event"
+    assert message["data"]["event_type"] == "after_snapshot"
+    assert message["seq"] > snapshot["data"]["last_seq"]
+
+
+def test_task_list_merges_tasks_from_disk(client, task_store_module):
+    """Tasks persisted by an earlier run must show up in the dashboard bootstrap."""
+    import json
+    import os
+
+    task_store_module._tasks.clear()
+    disk_task = {
+        "task_id": "from-disk-001",
+        "doc_type": "app_design",
+        "context": "persisted context",
+        "status": "completed",
+        "result": "# Design\n\npersisted result",
+        "error": None,
+        "created_at": 100.0,
+        "updated_at": 101.0,
+        "completed_at": 101.0,
+    }
+    path = os.path.join(task_store_module.TASKS_DIR, "from-disk-001.json")
+    with open(path, "w", encoding="utf-8") as handle:
+        json.dump(disk_task, handle)
+
+    # A corrupted file must be ignored rather than break the listing
+    with open(os.path.join(task_store_module.TASKS_DIR, "broken.json"), "w") as handle:
+        handle.write("{not json")
+
+    payload = client.get("/tasks").json()
+    assert [task["task_id"] for task in payload["tasks"]] == ["from-disk-001"]
+    task = payload["tasks"][0]
+    assert "context" not in task
+    assert "result" not in task
+    assert task["context_length"] == len("persisted context")
+    assert task["result_preview"].startswith("# Design")
+
+    with client.websocket_connect("/ws") as ws:
+        snapshot_tasks = ws.receive_json()["data"]["tasks"]
+    assert [task["task_id"] for task in snapshot_tasks] == ["from-disk-001"]
+
+
+def test_dropped_events_are_reported_as_a_gap(spec_app, monkeypatch):
+    """Backpressure must tell the client instead of silently losing events."""
+    import threading
+
+    from fastapi.testclient import TestClient
+
+    events = spec_app["events"]
+    # A one-slot queue makes the drop deterministic while the handler is busy.
+    monkeypatch.setattr(events, "QUEUE_LIMIT", 1)
+
+    with TestClient(spec_app["main"].app) as test_client:
+        with test_client.websocket_connect("/ws") as ws:
+            assert ws.receive_json()["type"] == "snapshot"
+
+            def flood():
+                for index in range(50):
+                    events.bus.publish("noise", {"index": index})
+
+            thread = threading.Thread(target=flood)
+            thread.start()
+            thread.join()
+
+            # The notice is emitted before the next forwarded event, so it lands
+            # in the first few messages. Reading only a handful keeps a broken
+            # implementation from blocking on an empty socket.
+            gaps = []
+            for _ in range(10):
+                message = ws.receive_json()
+                if message["type"] == "stream_gap":
+                    gaps.append(message)
+                    break
+
+    assert gaps, "no stream_gap notice was sent for the dropped events"
+    assert gaps[0]["data"]["dropped"] >= 1
+    assert gaps[0]["data"]["dropped_total"] >= gaps[0]["data"]["dropped"]
+
+
+def test_dashboard_client_logic():
+    """
+    Run dashboard/app.js in node against stubbed browser globals.
+
+    Guards the client side behaviour that has no other coverage: snapshot
+    de-duplication by seq, the monotonic event counter, merging tasks by
+    updated_at on reconnect, stage advance semantics, the stream_gap notice and
+    HTML escaping. Skipped when node is not installed.
+    """
+    import shutil
+    import subprocess
+
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("node is not installed")
+
+    harness = os.path.join(os.path.dirname(os.path.abspath(__file__)), "dashboard_client_harness.mjs")
+    completed = subprocess.run(
+        [node, harness], capture_output=True, text=True, timeout=60
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+    assert "DASHBOARD_CLIENT_OK" in completed.stdout
 
 
 def test_dashboard_index_is_served(client):

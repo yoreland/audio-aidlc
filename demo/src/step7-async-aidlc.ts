@@ -37,6 +37,15 @@ const REGION = "us-east-1";
 const PROMPT_NAME = uuidv4();
 const TURN_TIMEOUT_MS = 90_000;
 
+// Identifies this orchestrator run to the dashboard so a second run starts from
+// a clean workflow timeline instead of inheriting the previous session's state.
+const SESSION_ID = uuidv4();
+
+// Maximum number of characters of conversation text published to the dashboard.
+// The dashboard stream replays its history to every client, so utterances go out
+// as previews only, never in full.
+const DASHBOARD_TEXT_PREVIEW_CHARS = 200;
+
 // --- Bedrock Client (for Nova Sonic streaming only) ---
 const bedrockClient = new BedrockRuntimeClient({
   region: REGION,
@@ -189,7 +198,7 @@ function publishWorkflowEvent(
       body: JSON.stringify({
         event_type: eventType,
         stage,
-        detail,
+        detail: { session_id: SESSION_ID, ...detail },
         source: "nova-sonic",
       }),
     })
@@ -935,10 +944,13 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       });
       console.log(`    [TOOL] request_approval: stage=${stage}`);
       logAudit(`APPROVAL_REQUESTED: stage=${stage} | summary: ${summary}`);
-      publishWorkflowEvent("approval_granted", normalizeStage(stage), {
+      // The tool is a request, and the approval in the response below is the
+      // demo's auto-approval, not a human decision. The dashboard event says so
+      // and carries no approver, so the timeline never claims a person signed off.
+      publishWorkflowEvent("approval_requested", normalizeStage(stage), {
         stage,
         summary,
-        approver: "product_manager",
+        auto_approved: true,
       });
       return JSON.stringify({
         success: true,
@@ -1214,6 +1226,13 @@ async function run(): Promise<void> {
   console.log(`Max turns: ${SCRIPTED_MESSAGES.length}`);
   console.log(`Turn timeout: ${TURN_TIMEOUT_MS / 1000}s\n`);
 
+  // Tell the dashboard a new session begins so it drops the previous run's
+  // stage timeline and counters instead of continuing them.
+  publishWorkflowEvent("session_start", null, {
+    model: NOVA_MODEL_ID,
+    max_turns: SCRIPTED_MESSAGES.length,
+  });
+
   const eventQueue = new EventQueue();
   const audioContentName = uuidv4();
 
@@ -1342,9 +1361,12 @@ async function run(): Promise<void> {
     const contentName = uuidv4();
     console.log(`  [USER] "${text}"`);
     logAudit(`USER_INPUT: ${text}`);
+    // Only a preview goes to the dashboard: the stream is replayed to every
+    // client, so the full utterance stays local (same rule as assistant_text).
     publishWorkflowEvent("user_input", aidlcState.currentStage, {
       turn: currentTurn,
-      text,
+      text_length: text.length,
+      preview: text.slice(0, DASHBOARD_TEXT_PREVIEW_CHARS),
     });
     eventQueue.enqueue({
       event: {
@@ -1605,7 +1627,7 @@ async function run(): Promise<void> {
     publishWorkflowEvent("assistant_text", aidlcState.currentStage, {
       turn: currentTurn,
       text_length: currentTurnLog.assistantText.length,
-      preview: currentTurnLog.assistantText.slice(0, 200),
+      preview: currentTurnLog.assistantText.slice(0, DASHBOARD_TEXT_PREVIEW_CHARS),
       tool_calls: currentTurnLog.toolCalls.map((tc) => tc.toolName),
     });
     await sleep(500);
