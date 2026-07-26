@@ -2,7 +2,7 @@
   "id": "FEAT-001",
   "type": "feat",
   "description": "Create step6-hybrid-aidlc.ts that implements the hybrid architecture: Nova 2 Sonic as orchestrator + Claude Sonnet 4.6 as spec generation engine. Based on step5 pattern but with key change: generate_requirements_spec, generate_user_stories_spec, and generate_application_design_spec tool handlers call Claude via Bedrock InvokeModelCommand instead of simple string concatenation.",
-  "status": "in_progress",
+  "status": "completed",
   "steps": [
     "Create demo/src/step6-hybrid-aidlc.ts based on the step5 architecture (EventQueue, bidirectional stream, silent audio, text input, tool use)",
     "Implement Claude Sonnet 4.6 integration using BedrockRuntimeClient + InvokeModelCommand with modelId 'us.anthropic.claude-sonnet-4-6', anthropic_version 'bedrock-2023-05-31', max_tokens 4096",
@@ -32,5 +32,5 @@
     "Verify package.json has step6 script"
   ],
   "blocked_reason": null,
-  "findings": ""
+  "findings": "Build (npm run build / tsc) passes with zero errors. File is 1641 lines. Claude integration uses a separate BedrockRuntimeClient instance without HTTP/2 handler for the standard InvokeModel call (vs the bidirectional stream client that uses NodeHttp2Handler). The executeTool function is now async throughout. Tool names follow the spec: generate_requirements_spec, generate_user_stories_spec, generate_application_design_spec. The Claude system prompts reference AI-DLC standards for requirements (intent analysis, FR/NFR with acceptance criteria), user stories (INVEST criteria, personas, Given/When/Then), and application design (components, services, dependencies, data flow)."
 }
