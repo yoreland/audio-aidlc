@@ -162,6 +162,52 @@ async function checkTaskStatus(taskId: string): Promise<TaskStatusResult> {
   }
 }
 
+// --- Dashboard Event Publishing (fire and forget) ---
+
+const DASHBOARD_URL = `${SUB_AGENT_URL}/events`;
+
+let dashboardEventsPublished = 0;
+let dashboardEventsFailed = 0;
+
+/**
+ * Publish a workflow event to the sub-agent dashboard.
+ *
+ * Deliberately not async and never awaited: the audio stream must keep running
+ * at full speed even when the sub-agent is stopped or slow. Every failure path
+ * (network error, non-2xx response, fetch throwing synchronously) is swallowed
+ * and only counted, so a missing dashboard can never break the session.
+ */
+function publishWorkflowEvent(
+  eventType: string,
+  stage: string | null,
+  detail: Record<string, unknown> = {}
+): void {
+  try {
+    fetch(DASHBOARD_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        event_type: eventType,
+        stage,
+        detail,
+        source: "nova-sonic",
+      }),
+    })
+      .then((response) => {
+        if (response.ok) {
+          dashboardEventsPublished++;
+        } else {
+          dashboardEventsFailed++;
+        }
+      })
+      .catch(() => {
+        dashboardEventsFailed++;
+      });
+  } catch {
+    dashboardEventsFailed++;
+  }
+}
+
 // --- System Prompt for Nova Sonic (async AI-DLC workflow) ---
 const SYSTEM_PROMPT = `你是一个 AI-DLC (AI-Driven Development Life Cycle) 工作流助理。你的职责是严格按照 AI-DLC 规范引导用户完成 Inception Phase 的所有阶段。
 
@@ -702,6 +748,10 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
         timestamp: new Date().toISOString(),
       });
       console.log(`    [TOOL] workspace_detection: ${projectType}`);
+      publishWorkflowEvent("workspace_detection", "workspace_detection", {
+        project_type: projectType,
+        next_stage: aidlcState.currentStage,
+      });
       return JSON.stringify({
         success: true,
         project_type: projectType,
@@ -716,6 +766,10 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       const questions = (args.questions as unknown[]) || [];
       questionsAsked.push({ stage, questions });
       console.log(`    [TOOL] ask_questions: stage=${stage}, count=${questions.length}`);
+      publishWorkflowEvent("ask_questions", normalizeStage(stage), {
+        question_count: questions.length,
+        batch_index: questionsAsked.length,
+      });
       return JSON.stringify({
         success: true,
         message: `已生成 ${questions.length} 个问题`,
@@ -729,6 +783,10 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       const answers = (args.answers as unknown[]) || [];
       answersRecorded.push({ stage, answers });
       console.log(`    [TOOL] record_answers: stage=${stage}, count=${answers.length}`);
+      publishWorkflowEvent("record_answers", normalizeStage(stage), {
+        answer_count: answers.length,
+        batch_index: answersRecorded.length,
+      });
       return JSON.stringify({
         success: true,
         message: `已记录 ${answers.length} 个回答`,
@@ -754,6 +812,13 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       const taskId = uuidv4();
       const dispatchResult = await dispatchToSubAgent("requirements", contextForAgent, taskId);
       console.log(`    [TOOL] generate_requirements_spec: Dispatched to sub-agent (task_id=${taskId})`);
+      publishWorkflowEvent("spec_dispatched", "requirements_analysis", {
+        doc_type: "requirements",
+        task_id: taskId,
+        dispatch_success: dispatchResult.success,
+        functional_count: functional.length,
+        non_functional_count: nonFunctional.length,
+      });
       return JSON.stringify({
         status: "dispatched",
         task_id: taskId,
@@ -780,6 +845,13 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       const taskId = uuidv4();
       const dispatchResult = await dispatchToSubAgent("user_stories", contextForAgent, taskId);
       console.log(`    [TOOL] generate_user_stories_spec: Dispatched to sub-agent (task_id=${taskId})`);
+      publishWorkflowEvent("spec_dispatched", "user_stories", {
+        doc_type: "user_stories",
+        task_id: taskId,
+        dispatch_success: dispatchResult.success,
+        personas_count: personas.length,
+        stories_count: stories.length,
+      });
       return JSON.stringify({
         status: "dispatched",
         task_id: taskId,
@@ -808,6 +880,14 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       const taskId = uuidv4();
       const dispatchResult = await dispatchToSubAgent("application_design", contextForAgent, taskId);
       console.log(`    [TOOL] generate_application_design_spec: Dispatched to sub-agent (task_id=${taskId})`);
+      publishWorkflowEvent("spec_dispatched", "application_design", {
+        doc_type: "application_design",
+        task_id: taskId,
+        dispatch_success: dispatchResult.success,
+        components_count: components.length,
+        services_count: services.length,
+        dependencies_count: dependencies.length,
+      });
       return JSON.stringify({
         status: "dispatched",
         task_id: taskId,
@@ -833,6 +913,11 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       });
       console.log(`    [TOOL] advance_stage: ${from} -> ${to} (normalized: ${normalizedFrom} -> ${normalizedTo}) (${reason})`);
       logAudit(`STAGE_ADVANCE: ${normalizedFrom} -> ${normalizedTo} | reason: ${reason}`);
+      publishWorkflowEvent("stage_advance", normalizedTo, {
+        from: normalizedFrom,
+        to: normalizedTo,
+        reason,
+      });
       return JSON.stringify({
         success: true,
         message: `已从 "${normalizedFrom}" 推进到 "${normalizedTo}"`,
@@ -850,6 +935,11 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       });
       console.log(`    [TOOL] request_approval: stage=${stage}`);
       logAudit(`APPROVAL_REQUESTED: stage=${stage} | summary: ${summary}`);
+      publishWorkflowEvent("approval_granted", normalizeStage(stage), {
+        stage,
+        summary,
+        approver: "product_manager",
+      });
       return JSON.stringify({
         success: true,
         approved: true,
@@ -868,6 +958,11 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
         timestamp: new Date().toISOString(),
       });
       console.log(`    [TOOL] update_state: ${normalizedStage} = ${status}`);
+      publishWorkflowEvent("state_updated", normalizedStage, {
+        stage: normalizedStage,
+        status,
+        current_stage: aidlcState.currentStage,
+      });
       return JSON.stringify({
         success: true,
         message: `状态已更新: ${normalizedStage} = ${status}`,
@@ -882,6 +977,10 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       }
       const statusResult = await checkTaskStatus(taskId);
       console.log(`    [TOOL] check_task_status: task=${taskId}, status=${statusResult.status}`);
+      publishWorkflowEvent("task_status_checked", aidlcState.currentStage, {
+        task_id: taskId,
+        status: statusResult.status,
+      });
       return JSON.stringify({
         success: statusResult.success,
         task_id: taskId,
@@ -899,6 +998,11 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       const statusResult = await checkTaskStatus(taskId);
       if (statusResult.status !== "completed") {
         console.log(`    [TOOL] get_task_result: task=${taskId} not completed (status=${statusResult.status})`);
+        publishWorkflowEvent("document_pending", aidlcState.currentStage, {
+          task_id: taskId,
+          status: statusResult.status,
+          document_length: 0,
+        });
         return JSON.stringify({
           success: false,
           task_id: taskId,
@@ -929,6 +1033,13 @@ async function executeTool(toolName: string, inputContent: string): Promise<stri
       }
 
       console.log(`    [TOOL] get_task_result: task=${taskId} completed (${fullLength} chars${truncated ? ", truncated to " + MAX_TOOL_RESULT_LENGTH : ""})`);
+      publishWorkflowEvent("document_retrieved", aidlcState.currentStage, {
+        task_id: taskId,
+        status: "completed",
+        doc_type: tracked ? tracked.docType : "unknown",
+        document_length: fullLength,
+        truncated,
+      });
       return JSON.stringify({
         success: true,
         task_id: taskId,
@@ -1231,6 +1342,10 @@ async function run(): Promise<void> {
     const contentName = uuidv4();
     console.log(`  [USER] "${text}"`);
     logAudit(`USER_INPUT: ${text}`);
+    publishWorkflowEvent("user_input", aidlcState.currentStage, {
+      turn: currentTurn,
+      text,
+    });
     eventQueue.enqueue({
       event: {
         contentStart: {
@@ -1487,6 +1602,12 @@ async function run(): Promise<void> {
     }
 
     sessionLog.push(currentTurnLog);
+    publishWorkflowEvent("assistant_text", aidlcState.currentStage, {
+      turn: currentTurn,
+      text_length: currentTurnLog.assistantText.length,
+      preview: currentTurnLog.assistantText.slice(0, 200),
+      tool_calls: currentTurnLog.toolCalls.map((tc) => tc.toolName),
+    });
     await sleep(500);
   }
 
@@ -1498,6 +1619,16 @@ async function run(): Promise<void> {
   // --- Save outputs ---
   saveOutputs();
   copyToDocsDir();
+
+  // --- Notify the dashboard that the session is over ---
+  publishWorkflowEvent("session_end", aidlcState.currentStage, {
+    turns: sessionLog.length,
+    tool_calls: sessionLog.reduce((sum, t) => sum + t.toolCalls.length, 0),
+    tasks_dispatched: dispatchedTasks.size,
+  });
+  // Short grace period so in-flight dashboard POSTs are counted in the summary.
+  // The audio session is already closed at this point, nothing is blocked.
+  await sleep(300);
 
   // --- Print validation summary ---
   printValidationSummary();
@@ -1735,6 +1866,17 @@ function printValidationSummary(): void {
 
   console.log("7. Chinese Language:");
   console.log(`   Chinese in responses: ${containsChinese ? "YES" : "NO"}`);
+  console.log("");
+
+  console.log("8. Real-time Dashboard:");
+  const dashboardTotal = dashboardEventsPublished + dashboardEventsFailed;
+  console.log(`   Events published: ${dashboardEventsPublished}`);
+  console.log(`   Events failed: ${dashboardEventsFailed}`);
+  console.log(`   Dashboard reachable: ${dashboardEventsPublished > 0 ? "YES" : "NO"}`);
+  if (dashboardTotal > 0 && dashboardEventsPublished === 0) {
+    console.log("   Note: Sub-Agent 未运行，事件发布已静默失败（音频流不受影响）");
+  }
+  console.log(`   Dashboard URL: ${SUB_AGENT_URL}/dashboard/`);
   console.log("");
 
   // Overall assessment

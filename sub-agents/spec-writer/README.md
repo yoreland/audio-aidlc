@@ -175,6 +175,54 @@ curl http://localhost:8080/tasks/my-task-001
 }
 ```
 
+---
+
+### List Tasks (dashboard bootstrap)
+
+```
+GET /tasks
+```
+
+Returns a dashboard-safe summary of every known task. The raw `context` and the full document
+are never included; each item carries `result_length`, `context_length` and a `result_preview`
+of up to 2000 characters.
+
+```bash
+curl http://localhost:8080/tasks
+```
+
+---
+
+### Publish a Workflow Event
+
+```
+POST /events
+Content-Type: application/json
+```
+
+Used by the Nova Sonic orchestrator to report stage transitions and other workflow milestones
+so the dashboard can display them in real time.
+
+```bash
+curl -X POST http://localhost:8080/events \
+  -H "Content-Type: application/json" \
+  -d '{"event_type":"stage_advance","stage":"user_stories","detail":{"from":"requirements_analysis"},"source":"nova-sonic"}'
+```
+
+**Response:** `{"accepted": true, "seq": 7}`. A blank `event_type` returns 400.
+
+---
+
+### Event Stream
+
+```
+WebSocket /ws
+```
+
+Sends a `snapshot` message (tasks, workflow state, recent events, server info) on connect, then
+streams live events: `task_created`, `task_updated`, `task_completed`, `task_failed` and
+`workflow_event`. Send the text `ping` to receive a `pong` keep-alive.
+
 ## Task Lifecycle
 
 ```
@@ -186,6 +234,33 @@ POST /tasks          GET /tasks/{id}      GET /tasks/{id}       GET /tasks/{id}
                           |  (Claude called)   |  (result stored)     |  (error stored)
                           +--------------------+----------------------+
 ```
+
+## Dashboard
+
+The sub-agent serves a real-time dashboard as static files, with no build step and no external
+dependencies. Start the server and open:
+
+```
+http://localhost:8080/dashboard/
+```
+
+`http://localhost:8080/` redirects there.
+
+What it shows:
+
+- **Connection indicator** in the header (连接中 / 已连接 / 重连中 / 已断开) plus a live event counter
+- **AI-DLC stage timeline** highlighting the current stage and marking completed ones
+- **Task cards** per `task_id` with a status badge, ticking elapsed time and document size
+- **Document preview** rendering the generated markdown on demand (`GET /tasks/{task_id}`)
+- **Event log** of the last 100 events with timestamps
+
+The page connects to `/ws`, applies the initial snapshot, then updates incrementally. If the
+connection drops it reconnects with backoff (1s, 2s, 4s, 8s, capped at 10s) and refetches
+`GET /tasks`, so no state is lost. Files live in `dashboard/` (`index.html`, `app.js`,
+`styles.css`).
+
+See [docs/research/step8-dashboard.md](../../docs/research/step8-dashboard.md) for the
+architecture and the full event schema.
 
 ## Integration with Step 7
 
@@ -214,14 +289,18 @@ The sub-agent runs as a standalone FastAPI service. Nova Sonic dispatches tasks 
 
 ```
 sub-agents/spec-writer/
-├── main.py           # FastAPI HTTP server with task dispatch and status endpoints
-├── agent.py          # Claude agent for spec generation with AI-DLC system prompts
-├── task_store.py     # In-memory + file-based task persistence
-├── agentcore.yaml    # AgentCore project configuration
-├── requirements.txt  # Python dependencies
-├── start.sh          # Server startup script
-├── tasks/            # Directory for persisted task JSON files (auto-created)
-└── README.md         # This file
+├── main.py               # FastAPI server: task dispatch, status, /events, /ws, /dashboard mount
+├── agent.py              # Claude agent for spec generation with AI-DLC system prompts
+├── task_store.py         # In-memory + file-based task persistence with change listeners
+├── events.py             # In-process event bus (history, subscribers, thread-safe publish)
+├── dashboard/            # Static real-time dashboard (index.html, app.js, styles.css)
+├── tests/                # pytest suite (conftest.py, test_dashboard.py)
+├── agentcore.yaml        # AgentCore project configuration
+├── requirements.txt      # Runtime Python dependencies
+├── requirements-dev.txt  # Test dependencies (pytest, httpx)
+├── start.sh              # Server startup script
+├── tasks/                # Directory for persisted task JSON files (auto-created)
+└── README.md             # This file
 ```
 
 ## Development
@@ -233,11 +312,16 @@ export PYENV_VERSION=3.10.20
 uvicorn main:app --host 0.0.0.0 --port 8080 --reload
 ```
 
-To run the smoke test:
+To run the test suite (no AWS calls, Claude is stubbed):
 
 ```bash
-python main.py --test
+export PYENV_VERSION=3.10.20
+pip install -r requirements-dev.txt
+python -m pytest tests/ -v
 ```
+
+The tests redirect task persistence to a temporary directory via `SPEC_WRITER_TASKS_DIR`, so
+they never write into `tasks/`.
 
 ## Troubleshooting
 
