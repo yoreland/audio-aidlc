@@ -13,6 +13,7 @@
     "step5": "tsx src/step5-full-aidlc-workflow.ts",
     "step6": "tsx src/step6-hybrid-aidlc.ts",
     "step7": "tsx src/step7-async-aidlc.ts",
+    "step8": "tsx src/step8-parallel-aidlc.ts",
     "generate-audio": "tsx src/generate-test-audio.ts"
   },
   "dependencies": {
