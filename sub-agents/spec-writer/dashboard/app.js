@@ -49,8 +49,16 @@
     task_completed: "任务完成",
     task_failed: "任务失败",
     workflow_event: "工作流",
+    stream_gap: "事件丢失",
     pong: "心跳"
   };
+
+  // How many recently seen sequence numbers are remembered for de-duplication
+  var SEEN_SEQ_LIMIT = 1000;
+
+  // Workflow event types allowed to move the stage pointer, mirroring
+  // main.STAGE_ADVANCING_EVENT_TYPES on the server.
+  var STAGE_ADVANCING_EVENTS = ["session_start", "workspace_detection", "stage_advance"];
 
   // --- State ---
 
@@ -59,7 +67,10 @@
     taskOrder: [],      // task_id insertion order
     workflow: { current_stage: null, stage_history: [], event_count: 0 },
     events: [],         // most recent first
-    eventTotal: 0,
+    eventTotal: 0,      // monotonic across reconnects, never reset
+    seenSeqs: {},       // seq -> true, so a replayed snapshot event is not counted twice
+    seenSeqOrder: [],
+    droppedTotal: 0,    // events the server dropped for this client (backpressure)
     selectedTaskId: null,
     connection: "connecting"
   };
@@ -220,7 +231,8 @@
   }
 
   function renderCounters() {
-    el.eventCounter.textContent = "事件 " + state.eventTotal;
+    el.eventCounter.textContent = "事件 " + state.eventTotal +
+      (state.droppedTotal > 0 ? " (丢失 " + state.droppedTotal + ")" : "");
     el.workflowCount.textContent = state.workflow.event_count || 0;
     el.taskCount.textContent = state.taskOrder.length;
   }
@@ -313,6 +325,10 @@
 
   function describeEvent(event) {
     var data = event.data || {};
+    if (event.type === "stream_gap") {
+      return "服务端丢弃了 " + (data.dropped || 0) + " 条事件 (累计 " +
+        (data.dropped_total || 0) + ")";
+    }
     if (event.type === "workflow_event") {
       var parts = [data.event_type || "unknown"];
       if (data.stage) parts.push("stage=" + data.stage);
@@ -359,31 +375,63 @@
     if (!existing) {
       state.taskOrder.push(task.task_id);
       state.tasks[task.task_id] = task;
-    } else {
-      // De-duplicate by task_id: the terminal update arrives twice
-      // (task_updated plus task_completed/task_failed).
-      Object.keys(task).forEach(function (key) {
-        if (task[key] !== null && task[key] !== undefined) existing[key] = task[key];
-      });
+      return;
+    }
+
+    // Merge by updated_at so a snapshot or a /tasks refetch that raced with a
+    // live task_completed can never overwrite the newer state with older data.
+    var incomingAt = task.updated_at || 0;
+    var existingAt = existing.updated_at || 0;
+    if (incomingAt < existingAt) return;
+
+    // De-duplicate by task_id: the terminal update arrives twice
+    // (task_updated plus task_completed/task_failed).
+    Object.keys(task).forEach(function (key) {
+      if (task[key] !== null && task[key] !== undefined) existing[key] = task[key];
+    });
+  }
+
+  function markSeen(seq) {
+    if (!seq) return false;              // snapshot/pong carry seq 0
+    if (state.seenSeqs[seq]) return true;
+    state.seenSeqs[seq] = true;
+    state.seenSeqOrder.push(seq);
+    if (state.seenSeqOrder.length > SEEN_SEQ_LIMIT) {
+      var stale = state.seenSeqOrder.shift();
+      delete state.seenSeqs[stale];
+    }
+    return false;
+  }
+
+  function insertEvent(event) {
+    // Keep the log ordered by seq: a worker-thread publish is deferred one loop
+    // iteration, so arrival order can lag the sequence numbers.
+    var index = 0;
+    while (index < state.events.length && (state.events[index].seq || 0) > (event.seq || 0)) {
+      index++;
+    }
+    state.events.splice(index, 0, event);
+    if (state.events.length > EVENT_LOG_LIMIT) {
+      state.events.length = EVENT_LOG_LIMIT;
     }
   }
 
   function pushEvent(event) {
-    state.events.unshift(event);
-    if (state.events.length > EVENT_LOG_LIMIT) {
-      state.events.length = EVENT_LOG_LIMIT;
-    }
+    insertEvent(event);
     state.eventTotal += 1;
   }
 
   function applySnapshot(message) {
     var data = message.data || {};
-    state.tasks = {};
-    state.taskOrder = [];
+    // Tasks are merged, not replaced: upsertTask keeps the newer updated_at.
     (data.tasks || []).forEach(upsertTask);
     state.workflow = data.workflow || { current_stage: null, stage_history: [], event_count: 0 };
-    state.events = (data.events || []).slice().reverse();
-    state.eventTotal = state.events.length;
+
+    (data.events || []).forEach(function (event) {
+      if (markSeen(event.seq)) return;   // already rendered before the reconnect
+      insertEvent(event);
+      state.eventTotal += 1;             // monotonic, never rolls back
+    });
 
     if (data.server) {
       el.serverInfo.textContent = data.server.service + " v" + data.server.version;
@@ -393,6 +441,8 @@
   }
 
   function applyEvent(message) {
+    if (markSeen(message.seq)) return;   // duplicate of a snapshot replay
+
     switch (message.type) {
       case "task_created":
       case "task_updated":
@@ -407,6 +457,13 @@
         pushEvent(message);
         renderStages();
         break;
+      case "stream_gap":
+        // Backpressure discarded events for this client: show the discontinuity
+        // instead of leaving a silent hole, and refetch the task list.
+        state.droppedTotal += (message.data && message.data.dropped) || 0;
+        pushEvent(message);
+        refetchTasks();
+        break;
       case "pong":
         // Keep-alive reply, not worth logging.
         return;
@@ -420,8 +477,21 @@
 
   function applyWorkflowEvent(data) {
     if (!data) return;
+
+    // A new orchestrator session starts from a clean timeline, mirroring the
+    // server side reset in main._record_workflow_event.
+    if (data.event_type === "session_start") {
+      state.workflow = { current_stage: null, stage_history: [], event_count: 0 };
+    }
+
     state.workflow.event_count = (state.workflow.event_count || 0) + 1;
-    if (data.stage && state.workflow.current_stage !== data.stage) {
+
+    // Only stage advancing events move the pointer. Events such as state_updated
+    // name the stage they refer to (often the one just completed), so treating
+    // them as the current stage would rewind the timeline.
+    var advances = STAGE_ADVANCING_EVENTS.indexOf(data.event_type) !== -1 ||
+      !state.workflow.current_stage;
+    if (data.stage && advances && state.workflow.current_stage !== data.stage) {
       state.workflow.stage_history = (state.workflow.stage_history || []).concat([
         { stage: data.stage, ts: Date.now() / 1000 }
       ]);
@@ -446,8 +516,9 @@
         return response.json();
       })
       .then(function (payload) {
-        state.tasks = {};
-        state.taskOrder = [];
+        // Merge instead of replacing: this response is a separate read of the
+        // same state as the snapshot, so it can be older than a live event that
+        // already arrived. upsertTask keeps whichever version is newer.
         (payload.tasks || []).forEach(upsertTask);
         renderTasks();
         renderCounters();
@@ -541,8 +612,9 @@
       setConnection("connected");
       startPing();
       if (wasReconnect) {
-        // The snapshot covers the state, but refetch anyway so a snapshot
-        // that raced with a task update cannot leave the UI stale.
+        // The snapshot covers the state; this refetch is a belt-and-braces read
+        // that merges by updated_at, so it can only add or refresh cards, never
+        // roll one back to an older status.
         refetchTasks();
       }
     };

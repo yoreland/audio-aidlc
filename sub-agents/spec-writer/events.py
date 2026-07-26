@@ -11,6 +11,7 @@ is bounced back onto the bound event loop with loop.call_soon_threadsafe().
 """
 
 import asyncio
+import logging
 import threading
 import time
 from collections import deque
@@ -18,6 +19,8 @@ from typing import Any, Dict, List, Optional
 
 HISTORY_LIMIT = 200
 QUEUE_LIMIT = 200
+
+logger = logging.getLogger(__name__)
 
 
 class EventBus:
@@ -29,6 +32,9 @@ class EventBus:
         self._lock = threading.Lock()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
         self._seq = 0
+        # Events discarded by drop-oldest backpressure, per subscriber queue.
+        # Keyed by id(queue) so the queue object itself stays garbage collectable.
+        self._drops: Dict[int, int] = {}
 
     # Loop binding
 
@@ -44,6 +50,7 @@ class EventBus:
         queue: asyncio.Queue = asyncio.Queue(maxsize=QUEUE_LIMIT)
         with self._lock:
             self._subscribers.append(queue)
+            self._drops[id(queue)] = 0
         return queue
 
     def unsubscribe(self, queue: asyncio.Queue) -> None:
@@ -51,11 +58,22 @@ class EventBus:
         with self._lock:
             if queue in self._subscribers:
                 self._subscribers.remove(queue)
+            self._drops.pop(id(queue), None)
 
     def subscriber_count(self) -> int:
         """Number of currently registered subscribers."""
         with self._lock:
             return len(self._subscribers)
+
+    def drops(self, queue: asyncio.Queue) -> int:
+        """
+        How many events were discarded for this subscriber by backpressure.
+
+        The WebSocket handler compares this against the count it last reported so
+        a client learns about the gap instead of silently missing events.
+        """
+        with self._lock:
+            return self._drops.get(id(queue), 0)
 
     # Publishing
 
@@ -76,7 +94,17 @@ class EventBus:
             self._history.append(event)
             loop = self._loop
 
-        if loop is not None:
+        if loop is None:
+            # bind_loop() was never called (or reset() dropped the binding). Fan out
+            # directly so nothing is lost, but say so: an off-loop caller in this
+            # state touches asyncio.Queue from a foreign thread and never wakes the
+            # waiting handler.
+            logger.warning(
+                "EventBus.publish(%s) with no bound event loop; "
+                "subscribers may not be woken until the next event",
+                event_type,
+            )
+        else:
             try:
                 running = asyncio.get_running_loop()
             except RuntimeError:
@@ -103,14 +131,21 @@ class EventBus:
                 queue.put_nowait(event)
             except asyncio.QueueFull:
                 # A stuck client must never stall generation: drop its oldest event.
+                dropped = 0
                 try:
                     queue.get_nowait()
+                    dropped = 1
                 except asyncio.QueueEmpty:
                     pass
                 try:
                     queue.put_nowait(event)
                 except asyncio.QueueFull:
-                    pass
+                    dropped += 1
+                if dropped:
+                    with self._lock:
+                        key = id(queue)
+                        if key in self._drops:
+                            self._drops[key] += dropped
 
     # History
 
@@ -122,11 +157,17 @@ class EventBus:
             return []
         return items[-limit:]
 
+    def last_seq(self) -> int:
+        """Sequence number of the most recently published event (0 if none)."""
+        with self._lock:
+            return self._seq
+
     def reset(self) -> None:
         """Clear history, subscribers and the sequence counter (used by tests)."""
         with self._lock:
             self._history.clear()
             self._subscribers.clear()
+            self._drops.clear()
             self._seq = 0
             self._loop = None
 

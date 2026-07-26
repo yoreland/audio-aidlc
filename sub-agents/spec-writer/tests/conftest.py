@@ -53,16 +53,7 @@ def spec_app(app_modules):
     events.bus.reset()
 
     with main._workflow_lock:
-        main._workflow_state.update(
-            {
-                "current_stage": None,
-                "stage_history": [],
-                "event_count": 0,
-                "counters": {},
-                "last_event": None,
-                "updated_at": None,
-            }
-        )
+        main._workflow_state.update(main._blank_workflow_state())
 
     return app_modules
 
