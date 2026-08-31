@@ -30,13 +30,15 @@ merges that config into the bedrock-runtime client (only appending a
 
 import os
 import uuid
-from typing import Any, Dict, Optional
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional
 
 from botocore.config import Config as BotocoreConfig
 
 from bedrock_agentcore.runtime import BedrockAgentCoreApp
 from strands import Agent
 from strands.models import BedrockModel
+from strands.types.exceptions import MaxTokensReachedException
 
 # Reuse the verbatim Chinese AI-DLC system prompts + map from agent.py. These
 # are the single source of truth and must not be reworded or duplicated.
@@ -49,8 +51,27 @@ from agent import (
 # Persistence: the DynamoDB-backed store (FEAT-002), NOT the file store.
 import dynamo_task_store as task_store
 
-# Full-document ceiling; a spec can run right up to this many output tokens.
-MAX_TOKENS = 8192
+# Per-generation output-token ceiling.
+#
+# The original value (8192) matched agent.py's legacy invoke_model cap, but
+# docs/research/ records that a single full requirements spec can run right up
+# to ~8192 output tokens (244 lines, minutes of generation). At exactly 8192 the
+# model routinely stops with stop_reason="max_tokens" and strands raises
+# MaxTokensReachedException, so 8192 is a hard truncation trap for the project's
+# core scenario, not a safe headroom value.
+#
+# Claude Sonnet 4.6 on Bedrock (us.anthropic.claude-sonnet-4-6) supports a
+# synchronous max output of 128K tokens (per Anthropic's model reference, Feb
+# 2026). We raise the cap to 32768 - a documented-safe value well under the 128K
+# ceiling that gives a full AI-DLC document ~4x headroom over the observed
+# ~8192-token size, so a complete document fits in a single pass while keeping
+# worst-case generation time bounded. The READ_TIMEOUT_SECONDS anti-timeout
+# config below still covers the multi-minute generation this allows.
+#
+# Truncation is still handled gracefully: if a document ever exceeds this cap,
+# run_generation() recovers the partial text instead of failing the whole task
+# (see _handle_generate / _generate_and_persist and the truncated status).
+MAX_TOKENS = 32768
 
 # The long read timeout that keeps multi-minute generations from being aborted
 # by botocore's 60s default. Kept as a module constant so the value used to
@@ -118,22 +139,90 @@ def normalize_doc_type(doc_type: Optional[str]) -> Optional[str]:
     return DOC_TYPE_ALIASES.get(doc_type)
 
 
-def run_generation(doc_type: str, context: str) -> str:
+@dataclass
+class GenerationOutcome:
+    """
+    Result of a single generation attempt.
+
+    ``document`` is the generated Markdown (full or partial). ``truncated`` is
+    True when the model hit MAX_TOKENS and only a partial document was recovered,
+    False for a complete document. Keeping this as a small value object lets the
+    persistence layer distinguish "completed" from "completed but truncated"
+    without overloading exceptions or sentinel strings.
+    """
+
+    document: str
+    truncated: bool
+
+
+def _extract_text_from_message(message: Any) -> str:
+    """
+    Concatenate the text content blocks of a Strands message dict.
+
+    Mirrors AgentResult.__str__: each ``{"text": ...}`` block contributes its
+    text followed by a newline. Non-text blocks (e.g. recovered tool-use error
+    notes) are ignored. Returns "" for a missing/empty/oddly-shaped message so a
+    truncation with no recoverable text degrades cleanly rather than crashing.
+    """
+    if not isinstance(message, dict):
+        return ""
+    content = message.get("content") or []
+    parts: List[str] = []
+    for item in content:
+        if isinstance(item, dict) and "text" in item:
+            parts.append(item.get("text", ""))
+    return "".join(part + "\n" for part in parts)
+
+
+def _recover_partial_document(agent: Agent) -> str:
+    """
+    Pull the partial document out of an agent after MaxTokensReachedException.
+
+    On a max_tokens stop, strands appends the (recovered) partial assistant
+    message to ``agent.messages`` before raising, so the most recent assistant
+    message holds whatever text was generated before the cap. Returns that text,
+    or "" if nothing usable is present.
+    """
+    messages = getattr(agent, "messages", None) or []
+    for message in reversed(messages):
+        if isinstance(message, dict) and message.get("role") == "assistant":
+            text = _extract_text_from_message(message)
+            if text:
+                return text
+    return ""
+
+
+def run_generation(doc_type: str, context: str) -> GenerationOutcome:
     """
     Generate a document with Strands using the doc_type's system prompt.
 
-    ``doc_type`` must already be normalized (a key of SYSTEM_PROMPTS). Returns
-    the generated Markdown text. Raises on model/transport failure so the caller
-    can record status='failed'.
+    ``doc_type`` must already be normalized (a key of SYSTEM_PROMPTS). Returns a
+    GenerationOutcome carrying the generated Markdown and whether it was
+    truncated.
+
+    A full AI-DLC document is the project's known-hard case: it can run right up
+    to the output-token cap and take minutes. If the model stops at MAX_TOKENS,
+    strands raises MaxTokensReachedException *after* appending the partial
+    message to the conversation. We catch it, recover that partial text, and
+    return it with ``truncated=True`` so the caller can persist a usable
+    (partial) document instead of failing the whole task with result=None.
+
+    Genuine model/transport failures still propagate so the caller records
+    status='failed'.
     """
     system_prompt = SYSTEM_PROMPTS[doc_type]
     model = build_model()
     # Guard on every generation so a dropped timeout config cannot slip through.
     assert_long_read_timeout(model)
     agent = Agent(model=model, system_prompt=system_prompt)
-    result = agent(context)
+    try:
+        result = agent(context)
+    except MaxTokensReachedException:
+        # The partial message is already in agent.messages; recover its text.
+        partial = _recover_partial_document(agent)
+        return GenerationOutcome(document=partial, truncated=True)
     # AgentResult.__str__ concatenates the text content blocks of the reply.
-    return str(result)
+    return GenerationOutcome(document=str(result), truncated=False)
 
 
 def _build_enhanced_context(
@@ -175,14 +264,40 @@ def _generate_and_persist(task_id: str, doc_type: str, context: str) -> Dict[str
     """
     try:
         task_store.update_task(task_id, status="in_progress")
-        document = run_generation(doc_type, context)
-        task_store.update_task(task_id, status="completed", result=document)
+        outcome = run_generation(doc_type, context)
+        if outcome.truncated:
+            # The document hit the model's max-output-token cap. We still have a
+            # usable partial document, so this is a SUCCESS with a distinct
+            # status (completed_truncated) + truncated=True flag, NOT a failure.
+            # error carries a human-readable note so callers know why it stopped.
+            note = (
+                "Document reached the model's maximum output token limit "
+                f"({MAX_TOKENS}); a partial document was recovered. Regenerate "
+                "with a narrower context or split the request to get the full document."
+            )
+            task_store.update_task(
+                task_id,
+                status="completed_truncated",
+                result=outcome.document,
+                error=note,
+                truncated=True,
+            )
+            return {
+                "task_id": task_id,
+                "doc_type": doc_type,
+                "status": "completed_truncated",
+                "result": outcome.document,
+                "error": note,
+                "truncated": True,
+            }
+        task_store.update_task(task_id, status="completed", result=outcome.document)
         return {
             "task_id": task_id,
             "doc_type": doc_type,
             "status": "completed",
-            "result": document,
+            "result": outcome.document,
             "error": None,
+            "truncated": False,
         }
     except Exception as exc:  # noqa: BLE001 - surface any failure as a payload
         error = str(exc)

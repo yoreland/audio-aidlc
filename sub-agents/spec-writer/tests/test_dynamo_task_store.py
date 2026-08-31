@@ -193,6 +193,58 @@ def test_public_view_strips_context_and_result(store):
     assert view["status"] == "completed"
 
 
+def test_create_task_defaults_truncated_false(store):
+    created = store.create_task("tr0", "requirements_spec", "ctx")
+    assert created["truncated"] is False
+    assert store.get_task("tr0")["truncated"] is False
+
+
+def test_update_completed_truncated_sets_completed_at_and_flag(store):
+    store.create_task("tr1", "requirements_spec", "ctx")
+    updated = store.update_task(
+        "tr1",
+        status="completed_truncated",
+        result="partial doc",
+        error="hit max tokens",
+        truncated=True,
+    )
+    assert updated["status"] == "completed_truncated"
+    assert updated["result"] == "partial doc"
+    assert updated["truncated"] is True
+    # completed_truncated is a terminal state, so completed_at is stamped.
+    assert updated["completed_at"] is not None
+
+    reread = store.get_task("tr1")
+    assert reread["status"] == "completed_truncated"
+    assert reread["truncated"] is True
+    assert reread["completed_at"] is not None
+
+
+def test_truncated_task_can_be_approved(store):
+    store.create_task("tr2", "user_stories", "ctx")
+    store.update_task("tr2", status="completed_truncated", result="partial", truncated=True)
+    approved = store.approve_task("tr2")
+    assert approved["approval_status"] == "approved"
+
+
+def test_truncated_task_can_be_rejected(store):
+    store.create_task("tr3", "app_design", "ctx")
+    store.update_task("tr3", status="completed_truncated", result="partial", truncated=True)
+    rejected = store.reject_task("tr3", reason="need full doc")
+    assert rejected["approval_status"] == "rejected"
+    assert rejected["rejection_reason"] == "need full doc"
+
+
+def test_public_view_exposes_truncated_flag(store):
+    task = store.create_task("tr4", "requirements_spec", "ctx")
+    task = store.update_task(
+        "tr4", status="completed_truncated", result="partial doc", truncated=True
+    )
+    view = store.public_view(task)
+    assert view["truncated"] is True
+    assert view["status"] == "completed_truncated"
+
+
 def test_notify_listener_is_best_effort(store):
     events = []
 

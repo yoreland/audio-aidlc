@@ -53,11 +53,12 @@ class _FakeTaskStore:
             "rejection_reason": None,
             "approved_at": None,
             "rejected_at": None,
+            "truncated": False,
         }
         self.tasks[task_id] = task
         return dict(task)
 
-    def update_task(self, task_id, status=None, result=None, error=None):
+    def update_task(self, task_id, status=None, result=None, error=None, truncated=None):
         task = self.tasks.get(task_id)
         if task is None:
             raise KeyError(f"Task {task_id} not found")
@@ -67,8 +68,10 @@ class _FakeTaskStore:
             task["result"] = result
         if error is not None:
             task["error"] = error
+        if truncated is not None:
+            task["truncated"] = truncated
         task["updated_at"] = time.time()
-        if status in ("completed", "failed"):
+        if status in ("completed", "failed", "completed_truncated"):
             task["completed_at"] = time.time()
         return dict(task)
 
@@ -83,7 +86,7 @@ class _FakeTaskStore:
         task = self.tasks.get(task_id)
         if task is None:
             raise KeyError(f"Task {task_id} not found")
-        if task.get("status") != "completed":
+        if task.get("status") not in ("completed", "completed_truncated"):
             raise ValueError(f"Task {task_id} is not completed")
         task["approval_status"] = "approved"
         task["approved_at"] = time.time()
@@ -95,7 +98,7 @@ class _FakeTaskStore:
         task = self.tasks.get(task_id)
         if task is None:
             raise KeyError(f"Task {task_id} not found")
-        if task.get("status") != "completed":
+        if task.get("status") not in ("completed", "completed_truncated"):
             raise ValueError(f"Task {task_id} is not completed")
         task["approval_status"] = "rejected"
         task["rejection_reason"] = reason
@@ -117,15 +120,21 @@ def stub_generation(monkeypatch):
     """
     Stub run_generation so no BedrockModel/Agent call happens.
 
-    Returns the stub so a test can flip it to raise. Default: returns STUB_DOC.
+    Returns the stub so a test can flip it to raise or to signal truncation.
+    Default: returns a full (non-truncated) GenerationOutcome wrapping STUB_DOC.
+    Set state["raises"] to an exception to simulate a hard failure, or
+    state["outcome"] to a GenerationOutcome to simulate a specific result
+    (e.g. a truncated partial document).
     """
-    state = {"raises": None, "calls": []}
+    state = {"raises": None, "calls": [], "outcome": None}
 
     def _fake_run_generation(doc_type, context):
         state["calls"].append({"doc_type": doc_type, "context": context})
         if state["raises"] is not None:
             raise state["raises"]
-        return STUB_DOC
+        if state["outcome"] is not None:
+            return state["outcome"]
+        return agent_runtime.GenerationOutcome(document=STUB_DOC, truncated=False)
 
     monkeypatch.setattr(agent_runtime, "run_generation", _fake_run_generation)
     return state
@@ -176,6 +185,52 @@ class TestGenerate:
     def test_non_dict_payload_returns_error(self, fake_store, stub_generation):
         result = agent_runtime.invoke("not a dict")  # type: ignore[arg-type]
         assert result["status"] == "error"
+
+    def test_truncated_generation_returns_partial_document(
+        self, fake_store, stub_generation
+    ):
+        """
+        A document that hits the max-token cap must NOT fail the task.
+
+        It must return the recovered partial document with status
+        'completed_truncated' and truncated=True, and persist it as a usable
+        (truncated) result rather than result=None/status=failed.
+        """
+        partial = "# Requirements Spec\n\nPartial body before the cap..."
+        stub_generation["outcome"] = agent_runtime.GenerationOutcome(
+            document=partial, truncated=True
+        )
+        result = agent_runtime.invoke(
+            {"doc_type": "requirements_spec", "context": "big CRM"}
+        )
+
+        assert result["status"] == "completed_truncated"
+        assert result["truncated"] is True
+        assert result["result"] == partial
+        # error carries a human-readable note, not None, but result is still present.
+        assert result["error"] is not None
+        assert str(agent_runtime.MAX_TOKENS) in result["error"]
+
+        # Persisted as a terminal, successful-with-partial task.
+        stored = fake_store.get_task(result["task_id"])
+        assert stored["status"] == "completed_truncated"
+        assert stored["result"] == partial
+        assert stored["truncated"] is True
+
+    def test_truncated_task_is_approvable(self, fake_store, stub_generation):
+        """A truncated (partial) document is still reviewable/approvable."""
+        stub_generation["outcome"] = agent_runtime.GenerationOutcome(
+            document="partial doc", truncated=True
+        )
+        gen = agent_runtime.invoke(
+            {"doc_type": "requirements_spec", "context": "x"}
+        )
+        assert gen["status"] == "completed_truncated"
+
+        approved = agent_runtime.invoke(
+            {"action": "approve", "task_id": gen["task_id"]}
+        )
+        assert approved["approval_status"] == "approved"
 
 
 class TestDocTypeAliases:
@@ -285,6 +340,119 @@ class TestAntiTimeoutConfig:
         if bad_model.client.meta.config.read_timeout != 300:
             with pytest.raises(RuntimeError):
                 agent_runtime.assert_long_read_timeout(bad_model)
+
+
+class TestRunGenerationTruncation:
+    """
+    Exercise the REAL run_generation() truncation path (not the stub).
+
+    A fake Strands Agent raises MaxTokensReachedException after appending a
+    partial assistant message to agent.messages - exactly the strands 1.54.0
+    behavior (event_loop appends the recovered partial message, then raises).
+    run_generation must recover that partial text and flag truncated=True
+    instead of letting the exception bubble up as a failed task.
+    """
+
+    def _install_fake_agent(self, monkeypatch, partial_messages, raise_exc):
+        """Patch build_model/assert guard/Agent so no AWS is touched."""
+        from strands.types.exceptions import MaxTokensReachedException
+
+        # build_model + the timeout guard must not touch AWS in this unit test.
+        monkeypatch.setattr(agent_runtime, "build_model", lambda: object())
+        monkeypatch.setattr(agent_runtime, "assert_long_read_timeout", lambda m: None)
+
+        class _FakeAgent:
+            def __init__(self, model=None, system_prompt=None):
+                # Simulate strands having already appended the partial message.
+                self.messages = list(partial_messages)
+
+            def __call__(self, context):
+                if raise_exc:
+                    raise MaxTokensReachedException("max tokens reached")
+                return "SHOULD-NOT-REACH"
+
+        monkeypatch.setattr(agent_runtime, "Agent", _FakeAgent)
+
+    def test_recovers_partial_text_on_max_tokens(self, monkeypatch):
+        partial_text = "# Requirements Spec\n\nPartial body cut off at the cap."
+        messages = [
+            {"role": "user", "content": [{"text": "build a CRM"}]},
+            {"role": "assistant", "content": [{"text": partial_text}]},
+        ]
+        self._install_fake_agent(monkeypatch, messages, raise_exc=True)
+
+        outcome = agent_runtime.run_generation("requirements_spec", "build a CRM")
+
+        assert outcome.truncated is True
+        # The recovered document contains the partial text (with trailing newline).
+        assert partial_text in outcome.document
+        assert outcome.document != ""
+
+    def test_recovers_multiblock_partial_text(self, monkeypatch):
+        """Multiple text blocks in the partial message are all concatenated."""
+        messages = [
+            {"role": "user", "content": [{"text": "ctx"}]},
+            {
+                "role": "assistant",
+                "content": [
+                    {"text": "## Part A"},
+                    {"text": "## Part B"},
+                ],
+            },
+        ]
+        self._install_fake_agent(monkeypatch, messages, raise_exc=True)
+
+        outcome = agent_runtime.run_generation("app_design", "ctx")
+
+        assert outcome.truncated is True
+        assert "## Part A" in outcome.document
+        assert "## Part B" in outcome.document
+
+    def test_truncated_with_no_recoverable_text_degrades_to_empty(self, monkeypatch):
+        """A max_tokens stop with no assistant text yields truncated + empty doc."""
+        messages = [{"role": "user", "content": [{"text": "ctx"}]}]
+        self._install_fake_agent(monkeypatch, messages, raise_exc=True)
+
+        outcome = agent_runtime.run_generation("user_stories", "ctx")
+
+        assert outcome.truncated is True
+        assert outcome.document == ""
+
+    def test_full_generation_is_not_truncated(self, monkeypatch):
+        """A normal (non-max_tokens) generation returns truncated=False."""
+
+        class _FakeResult:
+            def __str__(self):
+                return "# Full document\n"
+
+        monkeypatch.setattr(agent_runtime, "build_model", lambda: object())
+        monkeypatch.setattr(agent_runtime, "assert_long_read_timeout", lambda m: None)
+
+        class _FakeAgent:
+            def __init__(self, model=None, system_prompt=None):
+                self.messages = []
+
+            def __call__(self, context):
+                return _FakeResult()
+
+        monkeypatch.setattr(agent_runtime, "Agent", _FakeAgent)
+
+        outcome = agent_runtime.run_generation("requirements_spec", "ctx")
+        assert outcome.truncated is False
+        assert outcome.document == "# Full document\n"
+
+
+class TestMaxTokensCeiling:
+    def test_max_tokens_raised_above_legacy_8192(self):
+        """The output cap must exceed the old 8192 trap and stay <= Sonnet's 128K."""
+        assert agent_runtime.MAX_TOKENS > 8192
+        assert agent_runtime.MAX_TOKENS <= 128000
+
+    def test_build_model_uses_the_ceiling(self):
+        """The BedrockModel is constructed with MAX_TOKENS (offline check)."""
+        model = agent_runtime.build_model()
+        # strands BedrockModel exposes its config via get_config().
+        assert model.get_config()["max_tokens"] == agent_runtime.MAX_TOKENS
 
 
 class TestApp:

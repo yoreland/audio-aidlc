@@ -35,7 +35,26 @@ returns
 
 `doc_type` is one of `requirements_spec` | `user_stories` | `app_design`
 (aliases: `requirements` -> `requirements_spec`, `application_design` ->
-`app_design`). Task lifecycle actions are also supported via an `action` field:
+`app_design`).
+
+**Max-output-token truncation.** A full AI-DLC document is large (a requirements
+spec can run to hundreds of lines). The per-generation output cap is
+`MAX_TOKENS = 32768` (well under Claude Sonnet 4.6's 128K synchronous max
+output), giving a complete document ample headroom. If a document still exceeds
+the cap, the runtime does **not** fail the task: it recovers the partial
+document and returns `status: "completed_truncated"` with `truncated: true` and
+the partial Markdown in `result` (with a human-readable note in `error`), e.g.:
+
+```json
+{ "task_id": "...", "doc_type": "requirements_spec", "status": "completed_truncated",
+  "result": "<partial Markdown document>", "error": "Document reached the model's maximum output token limit (32768); ...", "truncated": true }
+```
+
+A `completed_truncated` task is terminal and reviewable — it can be approved or
+rejected (and regenerated with a narrower context) exactly like a fully
+`completed` task. Successful full generations return `truncated: false`.
+
+Task lifecycle actions are also supported via an `action` field:
 `{"action":"approve","task_id":"..."}`, `{"action":"reject","task_id":"...","rejection_reason":"..."}`,
 and `{"action":"regenerate","task_id":"...","instructions":"..."}`.
 

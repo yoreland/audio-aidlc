@@ -13,6 +13,12 @@ Design (confirmed decision: persistence externalized to DynamoDB):
     * On-demand (PAY_PER_REQUEST) billing.
     * The full task item is stored with every field the file store used.
 
+Status values: pending / in_progress / completed / failed, plus
+``completed_truncated`` for a document that hit the model's max-output-token cap
+and was recovered as a usable partial. A truncated task is a TERMINAL, SUCCESSFUL
+state: it carries a real (partial) document, sets completed_at, and can be
+approved/rejected just like a fully completed task.
+
 Timestamps keep epoch-float semantics via ``time.time()`` to match the existing
 fields. DynamoDB has no float type, so numeric values are stored as ``Decimal``
 (a boto3 requirement) and converted back to ``float`` on read, so callers see the
@@ -41,6 +47,14 @@ REGION = (
 
 # Maximum number of characters of a generated document exposed as a preview.
 PREVIEW_LIMIT = 2000
+
+# Terminal statuses that stamp completed_at. ``completed_truncated`` is included
+# because a truncated task is still a finished generation carrying a document.
+_TERMINAL_STATUSES = ("completed", "failed", "completed_truncated")
+
+# Statuses from which a task may be approved or rejected. Both a full document
+# and a recovered partial (truncated) document are reviewable.
+_APPROVABLE_STATUSES = ("completed", "completed_truncated")
 
 # Lazily-created boto3 resource/table so import never touches AWS.
 _resource = None
@@ -132,6 +146,7 @@ _TASK_FIELDS = (
     "rejection_reason",
     "approved_at",
     "rejected_at",
+    "truncated",
 )
 
 
@@ -186,6 +201,7 @@ def create_task(task_id: str, doc_type: str, context: str) -> Dict[str, Any]:
         "rejection_reason": None,
         "approved_at": None,
         "rejected_at": None,
+        "truncated": False,
     }
 
     _put(task)
@@ -198,15 +214,17 @@ def update_task(
     status: Optional[str] = None,
     result: Optional[str] = None,
     error: Optional[str] = None,
+    truncated: Optional[bool] = None,
 ) -> Dict[str, Any]:
     """
     Update an existing task.
 
     Args:
         task_id: The task to update.
-        status: New status (pending/in_progress/completed/failed).
-        result: The generated document text (on completion).
+        status: New status (pending/in_progress/completed/failed/completed_truncated).
+        result: The generated document text (on completion, full or partial).
         error: Error message (on failure).
+        truncated: Whether the stored document is a recovered partial (max_tokens).
 
     Returns:
         The updated task dict.
@@ -224,10 +242,12 @@ def update_task(
         task["result"] = result
     if error is not None:
         task["error"] = error
+    if truncated is not None:
+        task["truncated"] = truncated
 
     task["updated_at"] = time.time()
 
-    if status == "completed" or status == "failed":
+    if status in _TERMINAL_STATUSES:
         task["completed_at"] = time.time()
 
     _put(task)
@@ -288,7 +308,7 @@ def approve_task(task_id: str) -> Dict[str, Any]:
     if task is None:
         raise KeyError(f"Task {task_id} not found")
 
-    if task.get("status") != "completed":
+    if task.get("status") not in _APPROVABLE_STATUSES:
         raise ValueError(f"Task {task_id} is not completed (status={task.get('status')})")
 
     task["approval_status"] = "approved"
@@ -321,7 +341,7 @@ def reject_task(task_id: str, reason: Optional[str] = None) -> Dict[str, Any]:
     if task is None:
         raise KeyError(f"Task {task_id} not found")
 
-    if task.get("status") != "completed":
+    if task.get("status") not in _APPROVABLE_STATUSES:
         raise ValueError(f"Task {task_id} is not completed (status={task.get('status')})")
 
     task["approval_status"] = "rejected"
@@ -355,6 +375,7 @@ def public_view(task: Dict[str, Any]) -> Dict[str, Any]:
         "completed_at": task.get("completed_at"),
         "approval_status": task.get("approval_status"),
         "rejection_reason": task.get("rejection_reason"),
+        "truncated": bool(task.get("truncated")),
         "result_length": len(result) if result else 0,
         "context_length": len(context) if context else 0,
         "result_preview": result[:PREVIEW_LIMIT] if result else None,
