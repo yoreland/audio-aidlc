@@ -1,0 +1,17 @@
+# Keep the AgentCore Runtime image lean: only ship what the runtime needs.
+tests/
+dashboard/
+tasks/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.agents/
+.git/
+.gitignore
+requirements-dev.txt
+MANUAL_DEPLOY.md
+# AgentCore starter toolkit config + local build scratch (not needed at runtime).
+.bedrock_agentcore.yaml
+.bedrock_agentcore/

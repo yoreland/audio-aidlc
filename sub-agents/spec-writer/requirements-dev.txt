@@ -2,3 +2,5 @@
 -r requirements.txt
 pytest
 httpx
+# Mocks DynamoDB (and other AWS services) so dynamo_task_store tests need no live AWS
+moto[dynamodb]

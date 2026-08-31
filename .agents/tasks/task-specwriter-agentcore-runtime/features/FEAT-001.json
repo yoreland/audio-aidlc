@@ -1,0 +1,25 @@
+{
+  "id": "FEAT-001",
+  "type": "chore",
+  "description": "Establish a working Python 3.10 baseline for sub-agents/spec-writer and add the bedrock-agentcore runtime dependency. Confirm the existing pytest suite is green BEFORE any migration changes, so later regressions are attributable. boto3 is currently not importable in the sandbox default env; this feature makes the 3.10 env usable.",
+  "status": "completed",
+  "steps": [
+    "Use Python 3.10.20: export PYENV_VERSION=3.10.20 (pyenv 3.10.20 is already installed).",
+    "cd sub-agents/spec-writer && pip install -r requirements-dev.txt (pulls requirements.txt too: strands-agents, strands-agents-tools, boto3, fastapi, uvicorn, pydantic, pytest, httpx).",
+    "Add 'bedrock-agentcore' to sub-agents/spec-writer/requirements.txt (the AgentCore Runtime SDK that provides BedrockAgentCoreApp). Keep strands-agents. fastapi/uvicorn can stay for now (dashboard/tests still import main.py) but note they are no longer the runtime entry.",
+    "pip install bedrock-agentcore and verify it imports: python -c 'from bedrock_agentcore.runtime import BedrockAgentCoreApp; print(\"ok\")'.",
+    "Run the baseline test suite: python -m pytest tests/ -v. If node is missing, the one dashboard-harness test that shells out to node is expected to skip - that is acceptable, record it.",
+    "Record the exact pip/pytest output (pass/skip counts) in this feature's findings."
+  ],
+  "acceptance_criteria": [
+    "PYENV_VERSION=3.10.20 python -c 'from bedrock_agentcore.runtime import BedrockAgentCoreApp' succeeds.",
+    "python -c 'import boto3, strands' succeeds in the 3.10 env.",
+    "python -m pytest tests/ runs to completion with no failures (skips for missing node are acceptable and must be noted).",
+    "requirements.txt contains bedrock-agentcore."
+  ],
+  "verification": [
+    "cd sub-agents/spec-writer && PYENV_VERSION=3.10.20 python -m pytest tests/ -v"
+  ],
+  "blocked_reason": null,
+  "findings": "Baseline established and green. Env: Python 3.10.20 via pyenv, activated with `export PYENV_VERSION=3.10.20 && eval \"$(pyenv init -)\"` (the raw shim `python` is not on PATH without pyenv init in this sandbox). Added `bedrock-agentcore` to sub-agents/spec-writer/requirements.txt (kept strands-agents; fastapi/uvicorn left in place since main.py and tests still import them). `pip install -r requirements-dev.txt` succeeded and pulled bedrock-agentcore-1.22.0, boto3-1.43.83, botocore-1.43.83, strands-agents-1.54.0, strands-agents-tools-0.8.7, fastapi-0.141.1, uvicorn-0.52.4, pydantic-2.13.5, pytest (already present in base? no - httpx-0.28.1 installed), plus deps. Import checks pass: `from bedrock_agentcore.runtime import BedrockAgentCoreApp` -> ok; `import boto3, strands` -> ok. Pytest baseline: FIRST run gave `1 failed, 54 passed, 1 warning` because tests/test_dashboard.py::test_dashboard_client_logic FAILS (not skips) when node is missing, by design. node/npm are behind nvm and not on PATH. The test documents its own opt-out: setting SPEC_WRITER_ALLOW_MISSING_NODE=1 turns that failure into a skip. Re-ran with `SPEC_WRITER_ALLOW_MISSING_NODE=1 python -m pytest tests/ -v` -> `54 passed, 1 skipped, 1 warning in 11.00s` (the single skip is the node dashboard-harness test, which is the acceptable/expected skip). Only one non-fatal StarletteDeprecationWarning (httpx testclient). Sole source change committed: requirements.txt (+bedrock-agentcore). NOTE for later features: to reproduce a green suite in this sandbox you MUST export SPEC_WRITER_ALLOW_MISSING_NODE=1 (or install node via nvm) or the dashboard client test hard-fails."
+}
