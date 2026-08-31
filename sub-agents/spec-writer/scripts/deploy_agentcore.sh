@@ -2,27 +2,51 @@
 # =============================================================================
 # spec-writer -> Amazon Bedrock AgentCore Runtime deploy (FOR THE ORCHESTRATOR)
 #
-# Builds the ARM64 container, pushes it to ECR, and prints the exact
-# CreateAgentRuntime call. Real AWS actions (buildx push, CreateAgentRuntime)
-# are BILLABLE and run by the orchestrator, not the coder.
+# Deploy path: AgentCore starter toolkit (`agentcore` CLI from the PyPI package
+# `bedrock-agentcore-starter-toolkit`) with **AWS CodeBuild cloud ARM64 build**.
 #
-# Region is pinned to us-east-1 and passed explicitly on every AWS command
-# (matches agentcore.yaml region and the us.anthropic.claude-sonnet-4-6 model;
-# 6 AgentCore runtimes already run in us-east-1 in account 077090643075).
+# Why CodeBuild and NOT local `docker buildx`: AgentCore Runtime requires a
+# linux/arm64 image. This sandbox / build host is x86_64 with NO qemu emulation,
+# so a local cross-arch `docker buildx --platform linux/arm64` build fails at the
+# first RUN ("exec /bin/sh: Exec format error"). `agentcore deploy` (no --local*
+# flags) uploads the source to S3 and builds the ARM64 image in AWS CodeBuild
+# (ARM_CONTAINER), then registers the runtime. No local Docker / qemu needed.
+#
+# This deploys our CUSTOM container: the committed top-level Dockerfile whose
+# entrypoint is agent_runtime.py (BedrockAgentCoreApp, /invocations + /ping).
+# The toolkit DETECTS and reuses that existing Dockerfile verbatim (it prints
+# "Using existing Dockerfile from: .../Dockerfile") - it does NOT generate or
+# overwrite it. The reviewed runtime code is shipped unchanged; only the deploy
+# mechanism changed (was: local buildx; now: toolkit + CodeBuild).
+#
+# Region is pinned to us-east-1 (matches agentcore.yaml + the
+# us.anthropic.claude-sonnet-4-6 model; runtimes already run in us-east-1 in
+# account 077090643075).
+#
+# Real AWS actions here are BILLABLE (CodeBuild build minutes, ECR push,
+# CreateAgentRuntime, S3 source upload) and are run by the ORCHESTRATOR.
 #
 # Prerequisites (see MANUAL_DEPLOY.md for the full ordered sequence):
-#   1. Transaction Search enabled once per account (scripts + MANUAL_DEPLOY.md).
-#   2. DynamoDB table 'specwriter-tasks' created: python scripts/create_ddb_table.py
-#   3. Execution role created from scripts/iam/*.json (see create-role commands
-#      printed at the end / in MANUAL_DEPLOY.md).
+#   1. Transaction Search enabled once per account (MANUAL_DEPLOY.md step 1).
+#   2. DynamoDB table 'specwriter-tasks' created (MANUAL_DEPLOY.md step 2).
+#   3. Execution role 'specwriter-agentcore-exec' created (MANUAL_DEPLOY.md
+#      step 3). It grants CW Logs / X-Ray / Bedrock invoke / ECR pull on the
+#      specwriter repo / DynamoDB RW on specwriter-tasks.
+#   4. `agentcore` CLI available (bedrock-agentcore-starter-toolkit). Install:
+#        PYENV_VERSION=3.10.20 pyenv exec pip install bedrock-agentcore-starter-toolkit
+#      (Python 3.10 lives behind pyenv in this sandbox; a bare `agentcore` on
+#      PATH works too if installed globally.)
 #
-# ECR-PULL NOTE (analog of the reference project's 424 fix): for a CUSTOMER ECR
-# image, the runtime EXECUTION ROLE must be able to pull it. The permissions
-# policy (scripts/iam/permissions-policy.json) already grants
-# ecr:GetAuthorizationToken (Resource *) + ecr:BatchGetImage +
-# ecr:GetDownloadUrlForLayer + ecr:BatchCheckLayerAvailability on the
-# specwriter repo. If CreateAgentRuntime/invoke fails to pull the image,
-# confirm those ECR permissions are attached to the execution role.
+# CodeBuild service role: `agentcore deploy` AUTO-CREATES a CodeBuild execution
+# role named AmazonBedrockAgentCoreSDKCodeBuild-us-east-1-<suffix> (trust
+# codebuild.amazonaws.com; ECR push/pull on the specwriter repo, CloudWatch Logs
+# on /aws/codebuild/bedrock-agentcore-*, and S3 R/W on the toolkit source
+# bucket). It also auto-creates the S3 source bucket
+# bedrock-agentcore-codebuild-sources-<account>-us-east-1. The deploying
+# identity therefore needs iam:CreateRole/PutRolePolicy, codebuild:*, and s3
+# bucket create/put. If your org forbids auto role creation, pre-create the role
+# and pass it via `--code-build-execution-role <arn>` on `agentcore configure`
+# (see MANUAL_DEPLOY.md), then re-run configure.
 # =============================================================================
 set -euo pipefail
 
@@ -30,69 +54,86 @@ set -euo pipefail
 REGION="us-east-1"
 ACCOUNT_ID="077090643075"
 ECR_REPO="specwriter"
-IMAGE_TAG="latest"
-AGENT_RUNTIME_NAME="specwriter"
+AGENT_NAME="specwriter"
 DDB_TABLE="specwriter-tasks"
-EXEC_ROLE_NAME="specwriter-agentcore-exec"
+EXEC_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/specwriter-agentcore-exec"
+ECR_URI="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com/${ECR_REPO}"
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SRC_DIR="$(cd "$SCRIPT_DIR/.." && pwd)"
 
-ECR_URI="${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com/${ECR_REPO}"
-IMAGE_URI="${ECR_URI}:${IMAGE_TAG}"
-EXEC_ROLE_ARN="arn:aws:iam::${ACCOUNT_ID}:role/${EXEC_ROLE_NAME}"
+# `agentcore` reads/writes .bedrock_agentcore.yaml relative to the CWD, and the
+# S3 source upload uses "." as the build context, so run from the agent source
+# dir.
+cd "$SRC_DIR"
 
 echo "========================================="
-echo "spec-writer AgentCore Runtime deploy"
+echo "spec-writer AgentCore Runtime deploy (toolkit + CodeBuild)"
 echo "  region      : ${REGION}"
 echo "  account     : ${ACCOUNT_ID}"
-echo "  ecr image   : ${IMAGE_URI}"
+echo "  ecr repo    : ${ECR_URI}"
 echo "  exec role   : ${EXEC_ROLE_ARN}"
 echo "  ddb table   : ${DDB_TABLE}"
+echo "  entrypoint  : agent_runtime.py (custom BedrockAgentCoreApp)"
 echo "========================================="
 
-# ---- Step 1: Create/ensure the ECR repository -------------------------------
-echo "==> [1/4] Ensuring ECR repository '${ECR_REPO}' exists..."
-aws ecr describe-repositories \
-  --repository-names "${ECR_REPO}" \
-  --region "${REGION}" >/dev/null 2>&1 \
-  || aws ecr create-repository \
-       --repository-name "${ECR_REPO}" \
-       --region "${REGION}"
+# Pick how to invoke the CLI: prefer a bare `agentcore` on PATH; otherwise fall
+# back to the pyenv 3.10 interpreter used to install the toolkit in this sandbox.
+if command -v agentcore >/dev/null 2>&1; then
+  AGENTCORE="agentcore"
+else
+  AGENTCORE="pyenv exec agentcore"
+  export PYENV_VERSION="${PYENV_VERSION:-3.10.20}"
+fi
+# Silence the toolkit's "no longer supported" recommendation banner in CI output.
+export AGENTCORE_SUPPRESS_RECOMMENDATION=1
+export AWS_REGION="${REGION}" AWS_DEFAULT_REGION="${REGION}"
 
-# ---- Step 2: Docker login to ECR --------------------------------------------
-echo "==> [2/4] Logging in to ECR..."
-aws ecr get-login-password --region "${REGION}" \
-  | docker login --username AWS --password-stdin \
-      "${ACCOUNT_ID}.dkr.ecr.${REGION}.amazonaws.com"
+# ---- Step 1: (Re)generate the toolkit config --------------------------------
+# .bedrock_agentcore.yaml is committed, but re-running configure is idempotent
+# and guarantees the config matches this account (entrypoint=agent_runtime.py,
+# deployment_type=container, our ECR + exec role, memory disabled -> we use
+# DynamoDB, not AgentCore Memory).
+echo "==> [1/3] Configuring agent (idempotent; reuses the existing Dockerfile)..."
+${AGENTCORE} configure \
+  --entrypoint agent_runtime.py \
+  --name "${AGENT_NAME}" \
+  --execution-role "${EXEC_ROLE_ARN}" \
+  --ecr "${ECR_URI}" \
+  --requirements-file requirements.txt \
+  --deployment-type container \
+  --region "${REGION}" \
+  --protocol HTTP \
+  --disable-memory \
+  --non-interactive
 
-# ---- Step 3: Build ARM64 image and push -------------------------------------
-# AgentCore Runtime requires linux/arm64. buildx builds+pushes in one step.
-echo "==> [3/4] Building linux/arm64 image and pushing to ECR..."
-docker buildx build \
-  --platform linux/arm64 \
-  -t "${IMAGE_URI}" \
-  --push \
-  "${SRC_DIR}"
+# ---- Step 2: Deploy via CodeBuild (cloud ARM64 build, no local Docker) -------
+# `agentcore deploy` with no --local* flag => CodeBuild build + CreateAgentRuntime.
+# --env passes the runtime environment variable the DynamoDB store reads.
+# --auto-update-on-conflict updates the runtime if 'specwriter' already exists.
+echo "==> [2/3] Deploying with CodeBuild (cloud ARM64 build, ~3-5 min)..."
+${AGENTCORE} deploy \
+  --agent "${AGENT_NAME}" \
+  --env "SPEC_WRITER_DDB_TABLE=${DDB_TABLE}" \
+  --auto-update-on-conflict
 
-# ---- Step 4: Print the CreateAgentRuntime call ------------------------------
-# The image is now in ECR. Run the following to register the runtime. The
-# execution role must already exist (scripts/iam/*.json + create-role commands).
-echo "==> [4/4] Image pushed. Register the runtime with:"
+# ---- Step 3: Show status (records the agentRuntimeArn / agent_id) -----------
+echo "==> [3/3] Deploy submitted. Status:"
+${AGENTCORE} status --agent "${AGENT_NAME}"
+
 cat <<EOF
 
-aws bedrock-agentcore-control create-agent-runtime \\
-  --agent-runtime-name ${AGENT_RUNTIME_NAME} \\
-  --agent-runtime-artifact '{"containerConfiguration":{"containerUri":"${IMAGE_URI}"}}' \\
-  --role-arn ${EXEC_ROLE_ARN} \\
-  --network-configuration '{"networkMode":"PUBLIC"}' \\
-  --protocol-configuration '{"serverProtocol":"HTTP"}' \\
-  --environment-variables '{"SPEC_WRITER_DDB_TABLE":"${DDB_TABLE}"}' \\
-  --region ${REGION}
+Done. The agentRuntimeArn / agent_id are now recorded in
+.bedrock_agentcore.yaml under agents.${AGENT_NAME}.bedrock_agentcore
+(agent_arn / agent_id) and are runtime outputs, not committed source.
 
-# Record the returned agentRuntimeArn, then verify with a real invoke
-# (see MANUAL_DEPLOY.md for the CRM sample payload + >=33-char session id).
+Verify with a real invoke (>=33-char session id):
+
+  ${AGENTCORE} invoke \\
+    --agent ${AGENT_NAME} \\
+    --session-id specwriter-verify-session-0000000001 \\
+    '{"doc_type":"requirements_spec","context":"Build a CRM for small sales teams (5-20 people): contact management, pipeline tracking, email integration."}'
+
+See MANUAL_DEPLOY.md for the full ordered sequence, the raw AWS-CLI invoke
+equivalent, where to see the OTEL trace, and teardown.
 EOF
-
-echo ""
-echo "Done. See MANUAL_DEPLOY.md for the full ordered sequence and teardown."

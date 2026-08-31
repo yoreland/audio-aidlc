@@ -2,7 +2,7 @@
   "task_id": "task-specwriter-agentcore-runtime",
   "task_description": "Migrate sub-agents/spec-writer from a self-hosted FastAPI async service to an Amazon Bedrock AgentCore Runtime-hosted agent (Strands + BedrockAgentCoreApp, sync /invocations + /ping) with a DynamoDB-backed task store. Confirmed decisions: baseline branch chore/focus-feasibility-demo; persistence externalized to DynamoDB; deploy region us-east-1 (matches existing agentcore.yaml + live runtimes). Preserve the 8192-output-token streaming anti-timeout behavior and the three verbatim Chinese AI-DLC system prompts. Runtime auto-emits OTEL traces (Observability geda groundwork). Real AWS deploy commands are produced for the orchestrator to execute; a successful invocation trace is the acceptance signal.",
   "status": "completed",
-  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004"],
+  "feature_order": ["FEAT-001", "FEAT-002", "FEAT-003", "FEAT-004", "FEAT-005"],
   "blocked_reason": null,
   "verification": {
     "build": "pass",
