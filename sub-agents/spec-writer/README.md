@@ -1,12 +1,65 @@
 # Spec Writer Sub-Agent
 
-AgentCore sub-agent for async spec document generation. Receives spec generation requests via HTTP, uses Claude (us.anthropic.claude-sonnet-4-6 via AWS Bedrock) to generate high-quality AI-DLC documents, and exposes status/result query endpoints.
+AgentCore sub-agent for spec document generation. Uses Claude (us.anthropic.claude-sonnet-4-6 via AWS Bedrock) to generate high-quality AI-DLC documents.
+
+The **primary deployment target is Amazon Bedrock AgentCore Runtime** (a Strands
+agent hosted inside a `BedrockAgentCoreApp`, backed by a DynamoDB task store).
+The FastAPI HTTP API and WebSocket dashboard described further below are the
+**legacy local-dev mode**, superseded by the Runtime deployment. The dashboard
+files remain in the repo for local development but are not served by the Runtime.
 
 ## Document Types
 
 - `requirements_spec` - Requirements Specification (functional + non-functional requirements)
 - `user_stories` - User Stories (personas, stories with acceptance criteria)
 - `app_design` - Application Design (architecture, components, services, data flow)
+
+## Deployed on AgentCore Runtime
+
+The runtime entrypoint is `agent_runtime.py` (`BedrockAgentCoreApp`), which
+serves `/invocations` + `/ping` on `:8080` and is auto-instrumented for OTEL by
+AgentCore Runtime (no manual OTEL packages are shipped in the image).
+
+**Invocation contract** — a single synchronous JSON invocation returns the
+generated Markdown document (this replaces the legacy async POST/poll model):
+
+```json
+{ "doc_type": "requirements_spec", "context": "<your project description>" }
+```
+
+returns
+
+```json
+{ "task_id": "...", "doc_type": "requirements_spec", "status": "completed", "result": "<Markdown document>", "error": null }
+```
+
+`doc_type` is one of `requirements_spec` | `user_stories` | `app_design`
+(aliases: `requirements` -> `requirements_spec`, `application_design` ->
+`app_design`). Task lifecycle actions are also supported via an `action` field:
+`{"action":"approve","task_id":"..."}`, `{"action":"reject","task_id":"...","rejection_reason":"..."}`,
+and `{"action":"regenerate","task_id":"...","instructions":"..."}`.
+
+Deploy assets live alongside this README:
+
+- `Dockerfile` + `.dockerignore` — ARM64 (`linux/arm64`) container image.
+- `scripts/deploy_agentcore.sh` — build/push to ECR + print CreateAgentRuntime.
+- `scripts/iam/trust-policy.json` + `scripts/iam/permissions-policy.json` —
+  execution role (CloudWatch Logs, X-Ray, Bedrock InvokeModel, ECR pull,
+  DynamoDB on `specwriter-tasks`).
+- `scripts/create_ddb_table.py` — provisions the `specwriter-tasks` table.
+
+See **[MANUAL_DEPLOY.md](./MANUAL_DEPLOY.md)** for the full ordered deploy
+sequence (Transaction Search enablement, table + role creation, build/push,
+CreateAgentRuntime, verification invoke), where to view the OTEL trace, and
+teardown for cost control.
+
+---
+
+## Legacy local-dev mode (FastAPI HTTP API + WebSocket dashboard)
+
+> The sections below describe the original standalone FastAPI service. It is
+> retained for local development and is **superseded by the AgentCore Runtime
+> deployment** above.
 
 ## Prerequisites
 

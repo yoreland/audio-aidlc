@@ -1,0 +1,14 @@
+# Keep the AgentCore Runtime image lean: only ship what the runtime needs.
+tests/
+dashboard/
+tasks/
+__pycache__/
+**/__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+.agents/
+.git/
+.gitignore
+requirements-dev.txt
+MANUAL_DEPLOY.md
